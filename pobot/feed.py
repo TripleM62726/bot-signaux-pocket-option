@@ -25,6 +25,15 @@ def build_auth(raw: str, uid: Optional[str] = None, demo: bool = True) -> str:
     au même format que le navigateur. L'uid (identifiant du compte, visible dans le profil)
     vient de PO_UID ; 0 sinon."""
     raw = raw.strip().strip("'").strip()
+    if "%3A" in raw or "%7B" in raw:  # cookie copié encodé (a%3A4%3A%7B...)
+        from urllib.parse import unquote
+        raw = unquote(raw)
+    if raw.startswith("a:") and "session_id" in raw and demo:
+        # Cookie ci_session complet (format PHP) : le compte démo n'utilise que le session_id.
+        import re
+        m = re.search(r'session_id";s:\d+:"([^"]+)"', raw)
+        if m:
+            raw = m.group(1)
     if raw.startswith('42["auth",'):
         return raw
     if raw.startswith("{") and '"session"' in raw:  # objet JSON seul, sans 42["auth",

@@ -20,4 +20,5 @@ jobs:
       - name: Tester la connexion à Pocket Option (le SSID n'est jamais affiché)
         env:
           PO_SSID: ${{ secrets.PO_SSID }}
+          PO_UID: ${{ secrets.PO_UID }}
         run: python -m pobot.diag

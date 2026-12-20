@@ -5,6 +5,7 @@ d'environnement PO_SSID et n'est jamais écrit dans un fichier ni dans les logs.
 """
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
 from typing import List, Optional
@@ -18,6 +19,23 @@ def _to_candle(c) -> Candle:
     return Candle(ts, float(c.open), float(c.high), float(c.low), float(c.close))
 
 
+def build_auth(raw: str, uid: Optional[str] = None, demo: bool = True) -> str:
+    """Accepte soit le message complet 42["auth",{...}], soit seulement la valeur de session
+    (cookie ci_session ou champ "session"). Dans ce cas, fabrique le message d'authentification
+    au même format que le navigateur. L'uid (identifiant du compte, visible dans le profil)
+    vient de PO_UID ; 0 sinon."""
+    raw = raw.strip().strip("'").strip()
+    if raw.startswith('42["auth",'):
+        return raw
+    if raw.startswith("{") and '"session"' in raw:  # objet JSON seul, sans 42["auth",
+        return '42["auth",' + raw + "]"
+    uid_val = str(uid or os.environ.get("PO_UID") or "0").strip()
+    data = {"session": raw, "isDemo": 1 if demo else 0,
+            "uid": int(uid_val) if uid_val.isdigit() else 0,
+            "platform": 2, "isFastHistory": True, "isOptimized": True}
+    return '42["auth",' + json.dumps(data, separators=(",", ":")) + "]"
+
+
 class PocketOptionFeed:
     def __init__(self, ssid: Optional[str] = None, demo: bool = True) -> None:
         from pocketoptionapi_async import AsyncPocketOptionClient
@@ -25,6 +43,7 @@ class PocketOptionFeed:
         ssid = ssid or os.environ.get("PO_SSID")
         if not ssid:
             raise SystemExit("Variable d'environnement PO_SSID manquante (voir README).")
+        ssid = build_auth(ssid, demo=demo)
         self.client = AsyncPocketOptionClient(ssid, is_demo=demo, persistent_connection=True,
                                               auto_reconnect=True, enable_logging=False)
 

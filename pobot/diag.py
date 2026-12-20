@@ -13,6 +13,8 @@ import ssl
 
 import websockets
 
+from .feed import build_auth
+
 URLS = [
     "wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket",
     "wss://try-demo-eu.po.market/socket.io/?EIO=4&transport=websocket",
@@ -24,11 +26,11 @@ HEADERS = {
 
 
 def check_format(ssid: str) -> bool:
-    ssid = ssid.strip()
-    print(f"SSID : {len(ssid)} caractères")
-    if not ssid.startswith('42["auth",'):
-        print("  ✗ ne commence pas par 42[\"auth\",  (il faut copier le message WS complet)")
-        return False
+    print(f"SSID fourni : {len(ssid.strip())} caractères")
+    if not ssid.strip().startswith('42["auth",'):
+        print("  → valeur de session seule : le robot fabrique le message 42[\"auth\",...] "
+              f"(PO_UID {'fourni' if os.environ.get('PO_UID') else 'absent, uid=0'})")
+    ssid = build_auth(ssid)
     try:
         data = json.loads(ssid[2:])[1]
     except Exception:
@@ -68,7 +70,7 @@ async def probe(url: str, ssid: str) -> None:
         await ws.send("40")
         second = await asyncio.wait_for(ws.recv(), 10)
         print(f"  reçu : {event_name(str(second))}")
-        await ws.send(ssid.strip())
+        await ws.send(ssid)
         print("  authentification envoyée, réponses pendant 10 s :")
         end = asyncio.get_event_loop().time() + 10
         seen = []
@@ -87,6 +89,10 @@ async def probe(url: str, ssid: str) -> None:
                 print(f"    - {name}")
         if not seen:
             print("    (aucune réponse)")
+        if "événement successauth" in seen:
+            print("  ✓ AUTHENTIFICATION RÉUSSIE")
+        else:
+            print("  ✗ authentification refusée (session expirée, mauvaise valeur, ou uid manquant : ajoute le secret PO_UID)")
     except Exception as e:
         print(f"  ✗ erreur : {type(e).__name__}: {str(e)[:200]}")
     finally:
@@ -97,9 +103,11 @@ async def main() -> None:
     ssid = os.environ.get("PO_SSID", "")
     if not ssid:
         raise SystemExit("PO_SSID manquant")
-    check_format(ssid)
+    if not check_format(ssid):
+        return
+    auth = build_auth(ssid)
     for url in URLS:
-        await probe(url, ssid)
+        await probe(url, auth)
 
 
 if __name__ == "__main__":

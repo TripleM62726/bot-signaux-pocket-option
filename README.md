@@ -5,7 +5,17 @@ Robot de **signaux** (il ne place aucun ordre) basé uniquement sur les setups d
 détecte les setups, et envoie sur Telegram une **image BUY/SELL** avec le **taux de réussite
 historique du setup sur ce marché**.
 
-## 1. Installation (Python 3.10 ou plus)
+## 0. Le plus simple : double-clic
+
+1. Installe Python 3.10 ou plus (https://www.python.org/downloads/, coche « Add python.exe to PATH »).
+2. Double-clique sur **`Lancer-le-robot.bat`** (Windows) ou **`Lancer-le-robot.command`** (Mac).
+3. La première fois, le fichier `.env` s'ouvre : remplis `PO_SSID`, `PO_UID`, `TELEGRAM_BOT_TOKEN`,
+   `TELEGRAM_CHAT_ID`, enregistre, puis relance le lanceur.
+4. Le lanceur teste la connexion (sans afficher ton SSID) puis démarre le robot. Ferme la fenêtre pour l'arrêter.
+
+Le bot lit le fichier `.env` tout seul : pas besoin de le charger à la main.
+
+## 1. Installation manuelle (Python 3.10 ou plus)
 
 ```bash
 python -m venv .venv
@@ -15,10 +25,7 @@ pip install -r requirements.txt
 
 ## 2. Secrets (jamais dans le code, jamais dans un message)
 
-Copie `.env.example` en `.env`, remplis-le, puis charge-le :
-
-- Mac/Linux : `set -a; source .env; set +a`
-- Windows PowerShell : `Get-Content .env | % { if ($_ -match '^(\w+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2]) } }`
+Copie `.env.example` en `.env` et remplis-le. Le robot le lit tout seul au démarrage.
 
 `PO_SSID` : sur Pocket Option ouvre les outils développeur (F12) → Réseau → WS → copie le message
 complet qui commence par `42["auth",`. Il expire quand tu te déconnectes ; recopie-le alors.

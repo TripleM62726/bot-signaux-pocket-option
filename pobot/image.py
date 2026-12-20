@@ -104,7 +104,11 @@ def render_signal(candles: Sequence[Candle], direction: str, asset: str, timefra
 
     # Pied
     start, deadline, expiry = timing or (cs[-1].ts + timeframe_s, cs[-1].ts + timeframe_s + 10, cs[-1].ts + 2 * timeframe_s)
-    loc = lambda t, f="%H:%M": datetime.fromtimestamp(t).astimezone().strftime(f)
+    def loc(t, f="%H:%M"):
+        try:
+            return datetime.fromtimestamp(t).astimezone().strftime(f)
+        except (OSError, OverflowError, ValueError):  # Windows : dates très anciennes
+            return datetime.utcfromtimestamp(t).strftime(f)
     d.text((28, H - 70), f"ENTRÉE : bougie de {loc(start)}  ·  entrer avant {loc(deadline, '%H:%M:%S')}  ·  fin {loc(expiry)}"
            f"   ·   {', '.join(setups)}", font=_font(19, True), fill=TEXT)
     d.text((28, H - 38), "Mise conseillée : 1–2 % du capital  ·  Stop du jour à −10 %  ·  Pas de trade pendant les news",

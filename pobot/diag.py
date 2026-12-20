@@ -108,6 +108,20 @@ async def main() -> None:
     auth = build_auth(ssid)
     for url in URLS:
         await probe(url, auth)
+    print("\nTest final avec la bibliothèque du robot (connexion + 5 bougies EURUSD_otc) :")
+    from .feed import PocketOptionFeed
+    feed = PocketOptionFeed()
+    try:
+        await asyncio.wait_for(feed.connect(), 60)
+        cs = await asyncio.wait_for(feed.candles("EURUSD_otc", 60, count=5), 30)
+        print(f"  ✓ ROBOT CONNECTÉ : {len(cs)} bougies reçues" + (f", dernier cours {cs[-1].close}" if cs else ""))
+    except BaseException as e:
+        print(f"  ✗ échec : {type(e).__name__}: {str(e)[:200]}")
+    finally:
+        try:
+            await asyncio.wait_for(feed.close(), 10)
+        except BaseException:
+            pass
 
 
 if __name__ == "__main__":

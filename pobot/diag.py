@@ -55,11 +55,11 @@ def event_name(msg: str) -> str:
     return "paquet " + msg[:2]
 
 
-async def probe(url: str, ssid: str) -> None:
-    print(f"\nServeur {url.split('/')[2]}")
+async def probe(url: str, ssid: str, headers: dict = HEADERS, label: str = "") -> None:
+    print(f"\nServeur {url.split('/')[2]} {label}")
     ctx = ssl.create_default_context()
     try:
-        ws = await asyncio.wait_for(websockets.connect(url, ssl=ctx, extra_headers=HEADERS), 15)
+        ws = await asyncio.wait_for(websockets.connect(url, ssl=ctx, extra_headers=headers), 15)
     except Exception as e:
         print(f"  ✗ connexion refusée : {type(e).__name__}: {str(e)[:200]}")
         return
@@ -108,6 +108,13 @@ async def main() -> None:
     auth = build_auth(ssid)
     for url in URLS:
         await probe(url, auth)
+    # Variante : même navigateur que celui enregistré dans le cookie ci_session (compte démo).
+    from urllib.parse import unquote
+    import re
+    raw = unquote(ssid.strip())
+    m = re.search(r'user_agent";s:\d+:"([^"]+)"', raw)
+    if raw.startswith("a:") and m:
+        await probe(URLS[0], auth, dict(HEADERS, **{"User-Agent": m.group(1)}), "(démo, user-agent du cookie)")
     print("\nTest final avec la bibliothèque du robot (connexion + 5 bougies EURUSD_otc) :")
     from .feed import PocketOptionFeed
     feed = PocketOptionFeed()

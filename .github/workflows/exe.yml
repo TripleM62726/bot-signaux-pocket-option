@@ -37,7 +37,8 @@ jobs:
           printf 'PO_SSID=abcdefghijklmnopqrstuvwxyz\nPO_UID=1\n' > .env
           timeout 120 ./RobotSignaux.exe < /dev/null > out.txt 2>&1 || true
           cat out.txt
-          grep -q "Test de connexion" out.txt
+          grep -q "SSID fourni" out.txt
+          ! grep -q "codec can" out.txt
       - uses: actions/upload-artifact@v4
         with:
           name: RobotSignaux

@@ -29,6 +29,11 @@ def pause(msg: str = "Appuie sur Entrée pour fermer...") -> None:
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     base = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
     os.chdir(base)
     if not os.path.exists(".env"):

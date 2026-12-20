@@ -86,6 +86,15 @@ python -m pobot.live --timeframe 60
   EMA 200) quand le setup l'exige.
 - Les news ne sont pas filtrées automatiquement : évite de trader autour des annonces.
 
+## Enregistrements pour le backtest
+
+Pendant qu'il tourne, le robot enregistre dans `enregistrements/` :
+- `ACTIF_60s.csv` : toutes les bougies clôturées de chaque actif (format lu par `pobot.backtest`) ;
+- `journal_signaux.csv` : chaque signal avec son prix d'entrée, de sortie et son résultat.
+
+Chaque jour à minuit (UTC), il envoie une archive `.zip` de ce dossier sur Telegram (`--no-export` pour
+désactiver). Envoie ce fichier dans le projet pour faire le backtest sur les vraies données Pocket Option.
+
 ## Setups codés
 
 `pobot/patterns.py` contient un détecteur par setup, avec sa description. UG = Ultimate Guide,

@@ -19,6 +19,7 @@ from .engine import Signal, scan
 from .feed import PocketOptionFeed
 from .image import render_signal
 from .notify import Notifier
+from .recorder import Recorder
 from .stats import SetupScore, StatsBook
 
 DEFAULT_ASSETS = ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc", "AUDUSD_otc", "EURJPY_otc",
@@ -138,6 +139,14 @@ async def run(args) -> None:
     last_seen: Dict[str, int] = {}
     pending: List[Pending] = []
     os.makedirs("signals", exist_ok=True)
+    recorder = Recorder(args.record_dir, tf)
+
+    def export(reason: str) -> None:
+        if args.no_export:
+            return
+        path = recorder.archive()
+        if path:
+            notifier.send_file(path, f"📦 Enregistrements pour le backtest ({reason}) : bougies + résultats des signaux")
     print(f"Robot démarré · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
           f"Telegram {'actif' if notifier.enabled else 'non configuré (console)'}", flush=True)
     try:
@@ -145,7 +154,10 @@ async def run(args) -> None:
             now = time.time()
             # Attendre la clôture de la prochaine bougie (+2 s de marge)
             await asyncio.sleep(tf - (now % tf) + 2)
+            previous_day = risk.day
             risk.roll()
+            if previous_day and risk.day != previous_day:
+                await asyncio.to_thread(export, f"journée du {previous_day}")
             for asset in args.assets:
                 try:
                     cs = await feed.candles(asset, tf, count=args.history)
@@ -153,6 +165,10 @@ async def run(args) -> None:
                     print(f"{asset} : lecture impossible ({e})", flush=True)
                     continue
                 closed = [c for c in cs if c.ts + tf <= time.time()]
+                try:
+                    recorder.add_candles(asset, closed)
+                except OSError as e:
+                    print(f"{asset} : enregistrement impossible ({e})", flush=True)
                 if len(closed) < settings.min_history:
                     continue
                 last = closed[-1]
@@ -162,6 +178,11 @@ async def run(args) -> None:
                     if done:
                         r = outcome(p.signal.direction, p.entry, done.close)
                         risk.record(r)
+                        try:
+                            recorder.add_result(asset, p.signal.direction, p.signal.setups, p.signal.ts,
+                                                p.entry, done.close, r)
+                        except OSError:
+                            pass
                         pending.remove(p)
                         label = "✅ Gagné" if r > 0 else "❌ Perdu" if r < 0 else "➖ Égalité"
                         notifier.send(f"{label} · {asset} {p.signal.direction} · Bilan du jour {risk.pnl_pct:+.1f} % "
@@ -212,6 +233,8 @@ def main() -> None:
     ap.add_argument("--payout", type=float, default=0.85)
     ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital")
     ap.add_argument("--real", action="store_true", help="Se connecter au compte réel (par défaut : démo)")
+    ap.add_argument("--record-dir", default="enregistrements", help="Dossier des bougies et résultats enregistrés")
+    ap.add_argument("--no-export", action="store_true", help="Ne pas envoyer l'archive quotidienne sur Telegram")
     asyncio.run(run(ap.parse_args()))
 
 

@@ -113,3 +113,18 @@ def test_timer_and_countdown():
     n = FakeNotifier()
     asyncio.run(countdown(n, 1, lambda ts: timer_line(t, ts), t, step=1))
     assert n.edits and "TROP TARD" in n.edits[-1]
+
+
+def test_recorder(tmp_path):
+    import zipfile
+    from pobot.candles import Candle, load_csv
+    from pobot.recorder import Recorder
+    rec = Recorder(str(tmp_path / "rec"), 60)
+    cs = [Candle(1_700_000_000 + 60 * i, 1.0, 1.1, 0.9, 1.05) for i in range(5)]
+    assert rec.add_candles("EURUSD_otc", cs[:3]) == 3
+    assert rec.add_candles("EURUSD_otc", cs) == 2  # pas de doublon
+    assert Recorder(str(tmp_path / "rec"), 60).add_candles("EURUSD_otc", cs) == 0  # reprise après redémarrage
+    assert [c.ts for c in load_csv(str(tmp_path / "rec" / "EURUSD_otc_60s.csv"))] == [c.ts for c in cs]
+    rec.add_result("EURUSD_otc", "CALL", ["R3"], cs[0].ts, 1.0, 1.1, 1)
+    z = rec.archive(str(tmp_path / "a.zip"))
+    assert sorted(zipfile.ZipFile(z).namelist()) == ["EURUSD_otc_60s.csv", "journal_signaux.csv"]

@@ -8,7 +8,8 @@ import uuid
 from typing import Optional
 
 
-def _multipart(fields: dict, file_field: str, file_path: str):
+def _multipart(fields: dict, file_field: str, file_path: str, filename: str = "signal.png",
+               content_type: str = "image/png"):
     boundary = uuid.uuid4().hex
     parts = []
     for k, v in fields.items():
@@ -16,8 +17,8 @@ def _multipart(fields: dict, file_field: str, file_path: str):
     with open(file_path, "rb") as f:
         data = f.read()
     parts.append(
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"signal.png\"\r\n"
-        f"Content-Type: image/png\r\n\r\n".encode() + data + b"\r\n"
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{filename}\"\r\n"
+        f"Content-Type: {content_type}\r\n\r\n".encode() + data + b"\r\n"
     )
     parts.append(f"--{boundary}--\r\n".encode())
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
@@ -53,6 +54,22 @@ class Notifier:
         except Exception as e:  # on ne bloque jamais le robot pour une alerte ratée
             print(f"Envoi Telegram échoué : {e}\n{text}", flush=True)
             return None
+
+    def send_file(self, path: str, caption: str = "") -> bool:
+        """Envoie un fichier (archive des enregistrements) en document Telegram."""
+        if not self.enabled:
+            print(f"{caption} [fichier : {path}]", flush=True)
+            return False
+        try:
+            body, ctype = _multipart({"chat_id": self.chat_id, "caption": caption}, "document", path,
+                                     filename=os.path.basename(path), content_type="application/zip")
+            req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/sendDocument", data=body,
+                                         headers={"Content-Type": ctype})
+            urllib.request.urlopen(req, timeout=120).read()
+            return True
+        except Exception as e:
+            print(f"Envoi du fichier sur Telegram échoué : {e}", flush=True)
+            return False
 
     def edit_caption(self, message_id: Optional[int], text: str) -> None:
         """Met à jour la légende d'une photo déjà envoyée (minuterie)."""

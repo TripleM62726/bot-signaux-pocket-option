@@ -1,0 +1,53 @@
+name: Construire RobotSignaux.exe
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # pour publier le .exe dans une Release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Tests
+        run: python -m pytest -q
+      - name: Compiler
+        run: >
+          pyinstaller --onefile --console --name RobotSignaux
+          --collect-submodules pocketoptionapi_async
+          --collect-submodules pobot
+          --exclude-module selenium --exclude-module webdriver_manager --exclude-module pytest
+          lanceur.py
+      - name: Vérifier que le .exe démarre
+        shell: bash
+        run: |
+          mkdir smoke && cp dist/RobotSignaux.exe smoke/ && cd smoke
+          printf 'PO_SSID=abcdefghijklmnopqrstuvwxyz\nPO_UID=1\n' > .env
+          timeout 120 ./RobotSignaux.exe < /dev/null > out.txt 2>&1 || true
+          cat out.txt
+          grep -q "Test de connexion" out.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RobotSignaux
+          path: dist/RobotSignaux.exe
+      - name: Publier la Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete windows-latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create windows-latest dist/RobotSignaux.exe --repo "$GITHUB_REPOSITORY" \
+            --title "RobotSignaux.exe (Windows, sans Python)" --target "$GITHUB_SHA" \
+            --notes "Télécharge RobotSignaux.exe, mets-le dans un dossier, double-clique. La première fois, remplis le fichier .env qui s'ouvre, puis relance."

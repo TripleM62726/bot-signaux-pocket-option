@@ -1,3 +1,5 @@
 pocketoptionapi-async==2.0.1
+# La bibliothèque utilise extra_headers, supprimé du connect() par défaut à partir de websockets 14.
+websockets>=12,<14
 Pillow>=10.1
 pytest>=8

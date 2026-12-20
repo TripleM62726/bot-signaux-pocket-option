@@ -1,0 +1,65 @@
+name: Robot de signaux
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Filet de sécurité : relance le robot s'il s'est arrêté (toutes les heures).
+    - cron: "17 * * * *"
+
+# Une seule instance à la fois : un lancement en plus attend la fin du précédent.
+concurrency:
+  group: robot-signaux
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # pour se relancer lui-même avant la limite de 6 h
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt
+
+      - name: Vérifier les secrets
+        env:
+          PO_SSID: ${{ secrets.PO_SSID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          missing=""
+          [ -z "$PO_SSID" ] && missing="$missing PO_SSID"
+          [ -z "$TELEGRAM_BOT_TOKEN" ] && missing="$missing TELEGRAM_BOT_TOKEN"
+          [ -z "$TELEGRAM_CHAT_ID" ] && missing="$missing TELEGRAM_CHAT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Secrets manquants :$missing (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+
+      - name: Lancer le robot (environ 5 h 40)
+        env:
+          PO_SSID: ${{ secrets.PO_SSID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          # Pas de setup_stats.json dans le dépôt : tous les setups sont envoyés (le backtest
+          # sur données Pocket Option n'a pas encore été fait).
+          # timeout arrête proprement le robot avant la limite GitHub de 6 h ; code 124 = arrêt normal.
+          timeout --signal=INT 340m python -m pobot.live --timeframe 60 || [ $? -eq 124 ]
+
+      - name: Se relancer
+        # Seulement si le robot a tourné normalement (pas de relance en boucle si le SSID a expiré).
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run bot.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"

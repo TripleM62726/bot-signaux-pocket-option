@@ -1,0 +1,100 @@
+# Robot de signaux Pocket Option
+
+Robot de **signaux** (il ne place aucun ordre) basé uniquement sur les setups de
+`Ultimate_Guide.pdf` et `Roodensly 3.pdf`. Il lit les bougies de Pocket Option en lecture seule,
+détecte les setups, et envoie sur Telegram une **image BUY/SELL** avec le **taux de réussite
+historique du setup sur ce marché**.
+
+## 1. Installation (Python 3.10 ou plus)
+
+```bash
+python -m venv .venv
+# Windows : .venv\Scripts\activate    ·    Mac/Linux : source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## 2. Secrets (jamais dans le code, jamais dans un message)
+
+Copie `.env.example` en `.env`, remplis-le, puis charge-le :
+
+- Mac/Linux : `set -a; source .env; set +a`
+- Windows PowerShell : `Get-Content .env | % { if ($_ -match '^(\w+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2]) } }`
+
+`PO_SSID` : sur Pocket Option ouvre les outils développeur (F12) → Réseau → WS → copie le message
+complet qui commence par `42["auth",`. Il expire quand tu te déconnectes ; recopie-le alors.
+
+Sans `TELEGRAM_BOT_TOKEN`, les signaux s'affichent dans la console et les images sont dans `signals/`.
+
+## 3. Télécharger l'historique
+
+```bash
+python -m pobot.fetch_history --timeframe 60 --candles 20000
+```
+
+Crée `data/ACTIF_60s.csv` pour 10 paires (5 OTC + 5 réelles). Choisis d'autres actifs avec
+`--assets EURUSD_otc AUDCAD_otc ...` (noms Pocket Option, suffixe `_otc` pour l'OTC).
+
+## 4. Backtest sur des périodes jamais vues
+
+```bash
+python -m pobot.backtest data/*.csv --payout 0.85                          # walk-forward en 5 tranches
+python -m pobot.backtest data/*.csv --payout 0.85 --split-date 2026-06-01  # choix avant, test après
+```
+
+**Walk-forward** : l'historique est coupé en 5 tranches dans l'ordre du temps. Pour chaque tranche, les
+setups sont choisis **uniquement avec les données d'avant**, puis joués sur la tranche. On n'utilise
+jamais une période pour choisir ET pour mesurer.
+
+Colonnes, pour chaque actif puis tous marchés réunis :
+- **Réussite** : sur tout l'historique (optimiste, sert seulement d'indication).
+- **Test brut** : tous les trades des périodes de test.
+- **Jamais vu** : trades pris seulement quand le setup avait été choisi avant la période. C'est le
+  chiffre honnête, et c'est lui qui est affiché dans les signaux.
+
+Un setup est **GARDÉ** sur un marché s'il est choisi sur tout l'historique (au moins 200 trades,
+réussite minimale probable au-dessus de l'équilibre, 54,1 % à 85 % de payout) **et** rentable sur au
+moins 50 trades jamais vus. Le résultat va dans `setup_stats.json`, que le robot live utilise.
+
+Mets `--payout` au payout réel que tu vois sur Pocket Option pour ces actifs.
+
+## 5. Lancer les signaux en direct
+
+```bash
+python -m pobot.live --timeframe 60
+```
+
+- À chaque clôture de bougie, chaque actif est scanné.
+- **Minuterie** : chaque signal indique la bougie sur laquelle entrer (celle qui vient de s'ouvrir), l'heure
+  limite d'entrée et l'heure de fin du trade, à l'heure de ton ordinateur. Sur Telegram, la légende se met à
+  jour toutes les 2 secondes (« il reste 7 s ») puis passe à « TROP TARD » après la limite. La limite est de
+  10 s après l'ouverture de la bougie (`--entry-window 10`). Un signal calculé après la limite n'est pas envoyé.
+- Seuls les setups **gardés pour cet actif** déclenchent un signal (`--all-setups` pour tout voir, en démo).
+- Le message indique la réussite **sur périodes jamais vues** de chaque setup détecté, sur ce marché
+  si assez de trades, sinon sur tous les marchés.
+- Après la bougie d'expiration, le robot annonce Gagné/Perdu et tient un bilan du jour virtuel
+  (mise `--stake 1` % du capital). À **−10 %** (`--daily-stop`), il s'arrête pour la journée.
+- Si deux setups donnent des directions opposées, aucun signal.
+- Filtres des documents appliqués : pas de marché plat, pas de bougie énorme (marché qui fluctue trop),
+  pas de doji ni de marteau dans le pattern, tendance « grande et petite dans le même sens » (EMA 50 et
+  EMA 200) quand le setup l'exige.
+- Les news ne sont pas filtrées automatiquement : évite de trader autour des annonces.
+
+## Setups codés
+
+`pobot/patterns.py` contient un détecteur par setup, avec sa description. UG = Ultimate Guide,
+R = Roodensly, SEQ_BULL/SEQ_BEAR = séquences de couleurs. Non codés car trop subjectifs : Sureshot 1
+(niveau de la ligne non défini) et Sureshot 10 (« remplir la mèche »). Les interprétations des passages
+ambigus sont notées dans le code.
+
+## Tests
+
+```bash
+python -m pytest -q
+```
+
+## Avertissements
+
+- Accès Pocket Option **non officiel** (bibliothèque `pocketoptionapi-async`) : peut casser à tout
+  moment et peut aller contre les conditions de Pocket Option. Le robot ne passe jamais d'ordre.
+- Les taux affichés sont **historiques** : ils ne garantissent rien pour le trade suivant.
+- Commence sur le compte démo, comme le recommandent les deux documents.

@@ -1,0 +1,8 @@
+.env
+.venv/
+data/
+signals/
+setup_stats.json
+__pycache__/
+.cache_trades/
+setup_stats.json

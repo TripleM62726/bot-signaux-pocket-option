@@ -1,0 +1,219 @@
+"""Boucle live : à chaque clôture de bougie, scanne les actifs et envoie les signaux.
+
+Usage : python -m pobot.live --assets EURUSD_otc GBPUSD_otc --timeframe 60
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+from .backtest import outcome
+from .candles import Candle
+from .context import Settings, build_context
+from .engine import Signal, scan
+from .feed import PocketOptionFeed
+from .image import render_signal
+from .notify import Notifier
+from .stats import SetupScore, StatsBook
+
+DEFAULT_ASSETS = ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc", "AUDUSD_otc", "EURJPY_otc",
+                  "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "EURJPY"]
+
+
+@dataclass
+class DayRisk:
+    """Suivi virtuel des résultats (mise fixe en % du capital) pour appliquer le stop journalier."""
+    stake_pct: float
+    payout: float
+    stop_pct: float
+    day: str = ""
+    pnl_pct: float = 0.0
+    wins: int = 0
+    losses: int = 0
+
+    def roll(self) -> None:
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if today != self.day:
+            self.day, self.pnl_pct, self.wins, self.losses = today, 0.0, 0, 0
+
+    @property
+    def stopped(self) -> bool:
+        return self.pnl_pct <= -self.stop_pct
+
+    def record(self, r: int) -> None:
+        if r > 0:
+            self.wins += 1
+            self.pnl_pct += self.stake_pct * self.payout
+        elif r < 0:
+            self.losses += 1
+            self.pnl_pct -= self.stake_pct
+
+
+@dataclass
+class Pending:
+    asset: str
+    signal: Signal
+    entry: float
+    expiry_ts: int  # début de la bougie qui doit être clôturée pour connaître le résultat
+
+
+def score_lines(scores: List[Optional[SetupScore]], sig: Signal) -> List[str]:
+    out = []
+    for sid, sc in zip(sig.setups, scores):
+        if sc:
+            where = "sur ce marché" if sc.scope == "marché" else "tous marchés"
+            out.append(f"• {sid} : {sc.winrate:.0%} sur {sc.trades} trades jamais vus ({where})")
+        else:
+            out.append(f"• {sid} : pas encore de statistiques")
+    return out
+
+
+def best_score(scores: List[Optional[SetupScore]]) -> Optional[SetupScore]:
+    known = [s for s in scores if s]
+    return max(known, key=lambda s: s.winrate) if known else None
+
+
+@dataclass
+class Timing:
+    """Bougie sur laquelle entrer : celle qui s'ouvre juste après la bougie signal."""
+    entry_start: int  # ouverture de la bougie d'entrée
+    deadline: int  # au-delà, le prix d'entrée est trop éloigné : on n'entre plus
+    expiry: int  # fin du trade (expiration 1 bougie)
+
+    @classmethod
+    def of(cls, sig: Signal, tf: int, window: int) -> "Timing":
+        start = sig.ts + tf
+        return cls(start, start + window, start + tf)
+
+
+def hm(ts: int, seconds: bool = False) -> str:
+    """Heure locale de la machine qui fait tourner le robot."""
+    return datetime.fromtimestamp(ts).astimezone().strftime("%H:%M:%S" if seconds else "%H:%M")
+
+
+def timer_line(t: Timing, now: float) -> str:
+    left = int(t.deadline - now)
+    if left <= 0:
+        return f"⌛ TROP TARD : n'entre plus sur ce signal (limite {hm(t.deadline, True)})."
+    return (f"⏱ ENTRE MAINTENANT sur la bougie de {hm(t.entry_start)} : il reste {left} s "
+            f"(avant {hm(t.deadline, True)}). Fin du trade à {hm(t.expiry)}.")
+
+
+def caption(asset: str, sig: Signal, tf: int, risk: DayRisk, scores: List[Optional[SetupScore]],
+            timing: Timing, now: float) -> str:
+    arrow = "🟢 BUY / CALL ⬆️" if sig.direction == "CALL" else "🔴 SELL / PUT ⬇️"
+    best = best_score(scores)
+    head = f"Réussite sur périodes jamais vues : {best.winrate:.0%}" if best else "Réussite : inconnue (lance le backtest)"
+    return "\n".join([arrow, timer_line(timing, now), f"Actif : {asset.replace('_otc', ' OTC')}", head,
+                      f"Expiration : {tf // 60} min",
+                      "Setups :", *score_lines(scores, sig),
+                      f"Mise : {risk.stake_pct:g} % du capital · Bilan du jour : {risk.pnl_pct:+.1f} %"])
+
+
+async def countdown(notifier: Notifier, message_id: Optional[int], make_text, timing: Timing, step: int = 2) -> None:
+    """Met à jour la minuterie du message Telegram jusqu'à la limite d'entrée, puis affiche « trop tard »."""
+    if message_id is None:
+        return
+    while True:
+        now = time.time()
+        await asyncio.sleep(min(step, max(0.0, timing.deadline - now)) or step)
+        await asyncio.to_thread(notifier.edit_caption, message_id, make_text(time.time()))
+        if time.time() >= timing.deadline:
+            return
+
+
+async def run(args) -> None:
+    settings = Settings()
+    book = StatsBook(args.stats)
+    notifier = Notifier()
+    risk = DayRisk(args.stake, args.payout, args.daily_stop)
+    feed = PocketOptionFeed(demo=not args.real)
+    await feed.connect()
+    tf = args.timeframe
+    last_seen: Dict[str, int] = {}
+    pending: List[Pending] = []
+    os.makedirs("signals", exist_ok=True)
+    print(f"Robot démarré · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
+          f"Telegram {'actif' if notifier.enabled else 'non configuré (console)'}", flush=True)
+    try:
+        while True:
+            now = time.time()
+            # Attendre la clôture de la prochaine bougie (+2 s de marge)
+            await asyncio.sleep(tf - (now % tf) + 2)
+            risk.roll()
+            for asset in args.assets:
+                try:
+                    cs = await feed.candles(asset, tf, count=args.history)
+                except Exception as e:
+                    print(f"{asset} : lecture impossible ({e})", flush=True)
+                    continue
+                closed = [c for c in cs if c.ts + tf <= time.time()]
+                if len(closed) < settings.min_history:
+                    continue
+                last = closed[-1]
+                # Résultats des signaux précédents
+                for p in [p for p in pending if p.asset == asset]:
+                    done = next((c for c in closed if c.ts == p.expiry_ts), None)
+                    if done:
+                        r = outcome(p.signal.direction, p.entry, done.close)
+                        risk.record(r)
+                        pending.remove(p)
+                        label = "✅ Gagné" if r > 0 else "❌ Perdu" if r < 0 else "➖ Égalité"
+                        notifier.send(f"{label} · {asset} {p.signal.direction} · Bilan du jour {risk.pnl_pct:+.1f} % "
+                                      f"({risk.wins} G / {risk.losses} P)")
+                        if risk.stopped:
+                            notifier.send(f"⛔ Stop journalier atteint ({risk.pnl_pct:+.1f} %). Plus de signaux aujourd'hui.")
+                if last_seen.get(asset) == last.ts:
+                    continue
+                last_seen[asset] = last.ts
+                if risk.stopped:
+                    continue
+                ctx = build_context(closed, settings)
+                enabled = None if args.all_setups else book.enabled(asset)
+                sig = scan(closed, settings, enabled, ctx=ctx)
+                if not sig:
+                    continue
+                level = ctx.nearest_level(last.close) if any(s in ("R1", "R2", "R5", "R6", "R7", "R8", "R13", "R14", "UG8", "UG9") for s in sig.setups) else None
+                timing = Timing.of(sig, tf, args.entry_window)
+                if time.time() >= timing.deadline:
+                    print(f"{asset} : signal {sig.direction} détecté trop tard, ignoré", flush=True)
+                    continue
+                scores = [book.score(asset, sid) for sid in sig.setups]
+                best = best_score(scores)
+                img = render_signal(closed, sig.direction, asset, tf, sig.setups, level,
+                                    winrate=best.winrate if best else None,
+                                    trades=best.trades if best else None, timing=(timing.entry_start, timing.deadline, timing.expiry),
+                                    path=os.path.join("signals", f"{asset}_{last.ts}.png"))
+                def make_text(now, a=asset, sg=sig, sc=scores, tm=timing):
+                    return caption(a, sg, tf, risk, sc, tm, now)
+
+                mid = await asyncio.to_thread(notifier.send, make_text(time.time()), img)
+                asyncio.create_task(countdown(notifier, mid, make_text, timing))
+                pending.append(Pending(asset, sig, last.close, last.ts + tf))
+    finally:
+        await feed.close()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Signaux Pocket Option en direct (lecture seule)")
+    ap.add_argument("--assets", nargs="+", default=DEFAULT_ASSETS)
+    ap.add_argument("--timeframe", type=int, default=60, help="Durée d'une bougie en secondes (60 = 1 min)")
+    ap.add_argument("--history", type=int, default=300)
+    ap.add_argument("--entry-window", type=int, default=10,
+                    help="Secondes après l'ouverture de la bougie d'entrée pendant lesquelles on peut encore entrer")
+    ap.add_argument("--stats", default="setup_stats.json", help="Statistiques produites par le backtest")
+    ap.add_argument("--all-setups", action="store_true", help="Envoyer aussi les setups non gardés par le backtest (démo)")
+    ap.add_argument("--stake", type=float, default=1.0, help="Mise conseillée en %% du capital")
+    ap.add_argument("--payout", type=float, default=0.85)
+    ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital")
+    ap.add_argument("--real", action="store_true", help="Se connecter au compte réel (par défaut : démo)")
+    asyncio.run(run(ap.parse_args()))
+
+
+if __name__ == "__main__":
+    main()

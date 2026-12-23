@@ -1,0 +1,54 @@
+name: Collecte OTC et backtest
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Tous les 2 jours : chaque passage couvre environ 3 jours, donc sans trou, pour environ 75 requêtes par mois.
+    - cron: "23 6 */2 * *"
+  push:   # essai temporaire sur la branche
+    branches: [claude/project-thread-xm3kqf]
+
+concurrency:
+  group: collecte-otc
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  collecte:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Les bougies ne sont ni publiées dans le dépôt (public) ni en artefact : les conditions
+      # d'OTCharts interdisent de les redistribuer. Elles restent dans le cache Actions.
+      - name: Reprendre les bougies déjà collectées
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: bougies-otc-${{ github.run_id }}
+          restore-keys: bougies-otc-
+      - name: Télécharger les nouvelles bougies
+        env:
+          OTCHARTS_API_KEY: ${{ secrets.OTCHARTS_API_KEY }}
+        run: python -m pobot.otcharts --out data
+      - name: Garder les bougies
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: bougies-otc-${{ github.run_id }}
+      - name: Backtest
+        run: |
+          set -o pipefail
+          python -m pobot.backtest data/*_60s.csv --cache "" | tee resultats.txt
+      - name: Sauvegarde sur Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          zip -qj bougies_otc.zip data/*.csv resultats.txt
+          python -c "from pobot.notify import Notifier; Notifier().send_file('bougies_otc.zip', '📦 Bougies OTC et résultats du backtest')"

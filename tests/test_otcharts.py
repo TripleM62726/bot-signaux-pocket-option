@@ -1,7 +1,7 @@
 import pytest
 
 from pobot.candles import Candle, load_csv
-from pobot.otcharts import ApiError, clock_offset, merge, missing_bars, to_utc
+from pobot.otcharts import ApiError, clean_key, clock_offset, merge, missing_bars, to_utc
 
 NOW = 1_800_000_030  # 30 s après l'ouverture d'une bougie
 
@@ -32,3 +32,10 @@ def test_fusion_sans_doublon(tmp_path):
     assert [c.ts for c in got] == [0, 60, 240]
     assert got[1].close == 2
     assert missing_bars(got, 60) == 2
+
+
+def test_cle_copiee_avec_du_texte():
+    assert clean_key("Compte\n\nFrançais\n\notc_live_aB3-x_9\n") == "otc_live_aB3-x_9"
+    for bad in ("", "Français", "otc_live_a otc_live_b"):
+        with pytest.raises(ApiError):
+            clean_key(bad)

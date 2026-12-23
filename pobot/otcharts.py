@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -25,6 +26,15 @@ FREE_ASSETS = ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc", "AUDUSD_otc", "BTCUSD_o
 
 class ApiError(Exception):
     pass
+
+
+def clean_key(raw: str) -> str:
+    """Retrouve la clé même si du texte de la page a été copié avec elle. N'affiche jamais le contenu."""
+    keys = set(re.findall(r"otc_live_[A-Za-z0-9_-]+", raw))
+    if len(keys) != 1:
+        raise ApiError("la variable OTCHARTS_API_KEY " + ("est vide" if not raw.strip() else
+                       "contient plusieurs clés" if keys else "ne contient pas de clé commençant par otc_live_"))
+    return keys.pop()
 
 
 def api_get(path: str, key: str, params: Optional[dict] = None) -> dict:
@@ -84,10 +94,8 @@ def main() -> None:
     ap.add_argument("--out", default="data")
     args = ap.parse_args()
 
-    key = os.environ.get("OTCHARTS_API_KEY", "").strip()
-    if not key:
-        raise SystemExit("Variable OTCHARTS_API_KEY manquante (secret GitHub ou fichier .env).")
     try:
+        key = clean_key(os.environ.get("OTCHARTS_API_KEY", ""))
         req = api_get("/v1/usage", key).get("requests", {})  # appel non décompté
     except ApiError as e:
         raise SystemExit(f"Clé OTCharts refusée ou service indisponible : {e}")

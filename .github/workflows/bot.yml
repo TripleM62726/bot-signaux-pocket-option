@@ -53,6 +53,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           PYTHONUNBUFFERED: "1"
+          # Heures des signaux à l'heure de l'utilisateur (Haïti), pas en UTC
+          TZ: America/Port-au-Prince
         run: |
           # Pas de setup_stats.json dans le dépôt : tous les setups sont envoyés (le backtest
           # sur données Pocket Option n'a pas encore été fait).

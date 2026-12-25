@@ -118,14 +118,16 @@ def caption(asset: str, sig: Signal, tf: int, risk: DayRisk, scores: List[Option
                       f"Mise : {risk.stake_pct:g} % du capital · Bilan du jour : {risk.pnl_pct:+.1f} %"])
 
 
-async def countdown(notifier: Notifier, message_id: Optional[int], make_text, timing: Timing, step: int = 2) -> None:
+async def countdown(notifier: Notifier, message_id: Optional[int], make_text, timing: Timing, step: int = 2,
+                    photo: bool = False) -> None:
     """Met à jour la minuterie du message Telegram jusqu'à la limite d'entrée, puis affiche « trop tard »."""
     if message_id is None:
         return
     while True:
         now = time.time()
         await asyncio.sleep(min(step, max(0.0, timing.deadline - now)) or step)
-        await asyncio.to_thread(notifier.edit_text, message_id, make_text(time.time()))
+        edit = notifier.edit_caption if photo else notifier.edit_text
+        await asyncio.to_thread(edit, message_id, make_text(time.time()))
         if time.time() >= timing.deadline:
             return
 
@@ -145,11 +147,21 @@ def bg_send(notifier: Notifier, text: str) -> None:
 
 
 async def send_signal(notifier: Notifier, make_text, img_job, label: str, timing: "Timing") -> None:
-    """Le texte part tout de suite (c'est lui qui compte pour entrer), l'image suit juste après."""
-    mid = await asyncio.to_thread(notifier.send, make_text(time.time()))
-    keep(asyncio.create_task(countdown(notifier, mid, make_text, timing)))
-    img = await asyncio.to_thread(img_job)
-    await asyncio.to_thread(notifier.send, f"📊 Graphique : {label}", img)
+    """Un seul message par signal : l'image avec le texte en légende (minuterie dans la légende).
+    Si l'envoi de la photo échoue, le texte part seul pour ne pas perdre le signal."""
+    try:
+        img = await asyncio.to_thread(img_job)
+    except Exception as e:
+        print(f"Image impossible pour {label} : {e}", flush=True)
+        img = None
+    if not notifier.enabled:  # console seulement
+        notifier.send(make_text(time.time()), img)
+        return
+    mid = await asyncio.to_thread(notifier.send, make_text(time.time()), img) if img else None
+    photo = mid is not None
+    if not photo:
+        mid = await asyncio.to_thread(notifier.send, make_text(time.time()))
+    await countdown(notifier, mid, make_text, timing, photo=photo)
 
 
 def prealert_text(asset: str, direction: str, entry_ts: int, state: str = "") -> str:

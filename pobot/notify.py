@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import os
 import urllib.error
 import urllib.request
@@ -38,7 +39,13 @@ class Notifier:
         req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/{method}", data=req_body,
                                      headers={"Content-Type": ctype})
         try:
-            return json.loads(urllib.request.urlopen(req, timeout=15).read())
+            try:
+                return json.loads(urllib.request.urlopen(req, timeout=10).read())
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                if isinstance(e, urllib.error.HTTPError):
+                    raise
+                time.sleep(3)  # réseau lent : un deuxième essai
+                return json.loads(urllib.request.urlopen(req, timeout=20).read())
         except urllib.error.HTTPError as e:
             # Telegram explique l'erreur dans le corps de la réponse (sans jamais renvoyer le token)
             try:

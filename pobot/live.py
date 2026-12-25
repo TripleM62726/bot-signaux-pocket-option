@@ -130,6 +130,25 @@ async def countdown(notifier: Notifier, message_id: Optional[int], make_text, ti
             return
 
 
+_BG_TASKS: set = set()
+
+
+def keep(task: asyncio.Task) -> asyncio.Task:
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+    return task
+
+
+def bg_send(notifier: Notifier, text: str) -> None:
+    """Envoi Telegram en arrière-plan : un Telegram lent ne retarde jamais l'analyse des paires."""
+    asyncio.get_running_loop().run_in_executor(None, notifier.send, text)
+
+
+async def send_signal(notifier: Notifier, make_text, img: str, timing: "Timing") -> None:
+    mid = await asyncio.to_thread(notifier.send, make_text(time.time()), img)
+    await countdown(notifier, mid, make_text, timing)
+
+
 async def run(args) -> None:
     settings = Settings.profile(args.profile)
     book = StatsBook(args.stats)
@@ -170,7 +189,7 @@ async def run(args) -> None:
         except Exception as e:
             print(f"  {asset} : pas de réponse ({e})", flush=True)
     if not book.loaded:
-        notifier.send(f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
+        bg_send(notifier, f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
                       "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
     print(f"Robot démarré · version {__version__} · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
           f"{settings.min_history} bougies) · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
@@ -229,10 +248,10 @@ async def run(args) -> None:
                             pass
                         pending.remove(p)
                         label = "✅ Gagné" if r > 0 else "❌ Perdu" if r < 0 else "➖ Égalité"
-                        notifier.send(f"{label} · {asset} {p.signal.direction} · Bilan du jour {risk.pnl_pct:+.1f} % "
+                        bg_send(notifier, f"{label} · {asset} {p.signal.direction} · Bilan du jour {risk.pnl_pct:+.1f} % "
                                       f"({risk.wins} G / {risk.losses} P)")
                         if risk.stopped:
-                            notifier.send(f"⛔ Stop journalier atteint ({risk.pnl_pct:+.1f} %). Plus de signaux aujourd'hui.")
+                            bg_send(notifier, f"⛔ Stop journalier atteint ({risk.pnl_pct:+.1f} %). Plus de signaux aujourd'hui.")
                 if last_seen.get(asset) == last.ts:
                     continue
                 last_seen[asset] = last.ts
@@ -246,7 +265,8 @@ async def run(args) -> None:
                 level = ctx.nearest_level(last.close) if any(s in ("R1", "R2", "R5", "R6", "R7", "R8", "R13", "R14", "UG8", "UG9") for s in sig.setups) else None
                 timing = Timing.of(sig, tf, args.entry_window)
                 if time.time() >= timing.deadline:
-                    print(f"{asset} : signal {sig.direction} détecté trop tard, ignoré", flush=True)
+                    print(f"{asset} : signal {sig.direction} détecté trop tard, ignoré (bougie signal de {hm(sig.ts)}, "
+                          f"calculé à {hm(int(time.time()), True)}, limite {hm(timing.deadline, True)})", flush=True)
                     continue
                 scores = [book.score(asset, sid) for sid in sig.setups]
                 best = best_score(scores)
@@ -257,8 +277,7 @@ async def run(args) -> None:
                 def make_text(now, a=asset, sg=sig, sc=scores, tm=timing):
                     return caption(a, sg, tf, risk, sc, tm, now)
 
-                mid = await asyncio.to_thread(notifier.send, make_text(time.time()), img)
-                asyncio.create_task(countdown(notifier, mid, make_text, timing))
+                keep(asyncio.create_task(send_signal(notifier, make_text, img, timing)))
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
             if tried and ok_count == 0:
                 # Aucune paire ne répond : la connexion est sans doute morte, on la refait

@@ -344,6 +344,19 @@ class PocketOptionClient:
                 del book[k]
         return len(book) - before
 
+    def _merge_ticks(self, asset: str, tf: int, data: Any) -> None:
+        """Les ticks récents (« history ») donnent les dernières bougies, même si la liste « candles »
+        a une minute de retard. La première minute des ticks est incomplète : on ne l'utilise pas."""
+        if not isinstance(data, dict) or not isinstance(data.get("history"), list):
+            return
+        rows = ticks_to_candles(data["history"], tf)[1:]
+        book = self.store.setdefault((asset, tf), {})
+        for ts, o, h, l, c in rows:
+            k = int((ts - self.offset_s) // tf * tf)
+            old = book.get(k)
+            # garde l'ouverture de la bougie officielle si elle existe, prend les extrêmes et la clôture des ticks
+            book[k] = (k, old[1] if old else o, max(h, old[2]) if old else h, min(l, old[3]) if old else l, c)
+
     def _rows_from(self, data: Any, tf: int) -> List[Tuple[float, float, float, float, float]]:
         if not isinstance(data, dict):
             return []
@@ -369,6 +382,7 @@ class PocketOptionClient:
             await self.ensure()
             raise
         self._merge(asset, tf, self._rows_from(data, tf))
+        self._merge_ticks(asset, tf, data)
         book = self.store.get((asset, tf), {})
         if len(book) < count and self._history_ok:
             await self._load_history(asset, tf, count)

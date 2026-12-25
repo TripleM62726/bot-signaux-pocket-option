@@ -54,12 +54,17 @@ def main() -> None:
     from pobot import diag, live
 
     print(f"RobotSignaux version {pobot.__version__}\n")
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleTitleW(f"RobotSignaux version {pobot.__version__}")
+    except Exception:
+        pass
     print("=== Test de connexion à Pocket Option ===")
     try:
         asyncio.run(diag.main())
     except BaseException as e:
         print(f"Test interrompu : {e}")
-    print("\n=== Lancement du robot (ferme cette fenêtre pour l'arrêter) ===")
+    print(f"\n=== Lancement du robot version {pobot.__version__} (ferme cette fenêtre pour l'arrêter) ===")
     sys.argv = [sys.argv[0], "--timeframe", "60"] + sys.argv[1:]
     live.main()
 

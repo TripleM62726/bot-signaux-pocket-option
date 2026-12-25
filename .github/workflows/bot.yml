@@ -46,6 +46,22 @@ jobs:
             exit 1
           fi
 
+      - name: Restaurer les enregistrements des exécutions précédentes (cumul pour le backtest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p enregistrements _prev
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name|startswith("enregistrements-")) | select(.expired|not) | .id' | head -n 30 |
+          while read -r id; do
+            mkdir -p "_prev/$id"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "_prev/$id.zip"; then
+              unzip -oq "_prev/$id.zip" -d "_prev/$id" || echo "artefact $id illisible"
+            fi
+          done
+          python -m pobot.merge_records enregistrements _prev/*/ || true
+          rm -rf _prev
+
       - name: Lancer le robot (environ 5 h 40)
         env:
           PO_SSID: ${{ secrets.PO_SSID }}
@@ -82,7 +98,7 @@ jobs:
           name: enregistrements-${{ github.run_id }}
           path: enregistrements/
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 90  # maximum ; chaque artefact contient tout le cumul
 
       - name: Se relancer
         # Seulement si le robot a tourné normalement (pas de relance en boucle si le SSID a expiré).

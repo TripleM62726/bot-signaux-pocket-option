@@ -74,19 +74,39 @@ async def probe(url: str, ssid: str, headers: dict = HEADERS, label: str = "") -
         print("  authentification envoyée, réponses pendant 10 s :")
         end = asyncio.get_event_loop().time() + 10
         seen = []
+        asked = False
         while asyncio.get_event_loop().time() < end:
             try:
                 m = await asyncio.wait_for(ws.recv(), max(0.1, end - asyncio.get_event_loop().time()))
             except asyncio.TimeoutError:
                 break
             if isinstance(m, (bytes, bytearray)):
+                try:
+                    obj = json.loads(bytes(m).decode("utf-8"))
+                    keys = sorted(obj.keys())[:8] if isinstance(obj, dict) else f"liste de {len(obj)}"
+                    if isinstance(obj, dict):
+                        for k in ("candles", "history", "data"):
+                            if isinstance(obj.get(k), list):
+                                keys = f"{keys} {k}={len(obj[k])}"
+                except Exception:
+                    keys = "?"
                 m = "<binaire>"
+                binkeys = f"données binaires {keys}"
+            else:
+                binkeys = None
             name = event_name(str(m)) if m != "<binaire>" else "données binaires"
             if m == "2":
                 await ws.send("3")
+            if binkeys:
+                name = binkeys
             if name not in seen:
                 seen.append(name)
                 print(f"    - {name}")
+            if "successauth" in name and not asked:
+                asked = True
+                await ws.send('42["changeSymbol",{"asset":"EURUSD_otc","period":60}]')
+                print("    (demande de bougies EURUSD_otc envoyée)")
+                end = asyncio.get_event_loop().time() + 8
         if not seen:
             print("    (aucune réponse)")
         if "événement successauth" in seen:

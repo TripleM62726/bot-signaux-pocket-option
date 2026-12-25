@@ -45,21 +45,59 @@ def build_auth(raw: str, uid: Optional[str] = None, demo: bool = True) -> str:
     return '42["auth",' + json.dumps(data, separators=(",", ":")) + "]"
 
 
+class _SafeLog:
+    """Garde les derniers avertissements/erreurs de la bibliothèque, SSID masqué."""
+
+    def __init__(self, secrets: List[str]) -> None:
+        self.secrets = [x for x in secrets if x and len(x) >= 6]
+        self.lines: List[str] = []
+
+    def clean(self, text: str) -> str:
+        for sec in self.secrets:
+            text = text.replace(sec, "***")
+        return text
+
+    def sink(self, message) -> None:
+        rec = message.record
+        line = self.clean(f"{rec['level'].name} {rec['message']}")
+        self.lines = (self.lines + [line])[-8:]
+        if rec["level"].no >= 40:  # ERROR et plus : affiché tout de suite
+            print(f"  [bibliothèque] {line}", flush=True)
+
+
 class PocketOptionFeed:
     def __init__(self, ssid: Optional[str] = None, demo: bool = True) -> None:
+        from loguru import logger
         from pocketoptionapi_async import AsyncPocketOptionClient
 
         ssid = ssid or os.environ.get("PO_SSID")
         if not ssid:
             raise SystemExit("Variable d'environnement PO_SSID manquante (voir README).")
+        raw = ssid
         ssid = build_auth(ssid, demo=demo)
-        self.client = AsyncPocketOptionClient(ssid, is_demo=demo, persistent_connection=True,
-                                              auto_reconnect=True, enable_logging=False)
+        try:
+            session = json.loads(ssid[2:])[1].get("session", "")
+        except Exception:
+            session = ""
+        self.log = _SafeLog([raw.strip(), ssid, str(session)])
+        # persistent_connection=False : le mode « persistant » de pocketoptionapi-async 2.0.1 est cassé
+        # (connection_keep_alive.py fait « from models import ... » → ModuleNotFoundError à chaque
+        # connexion). Le mode normal se reconnecte aussi tout seul (auto_reconnect).
+        logger.remove()
+        logger.add(self.log.sink, level="WARNING")
+        self.client = AsyncPocketOptionClient(ssid, is_demo=demo, persistent_connection=False,
+                                              auto_reconnect=True, enable_logging=True)
 
     async def connect(self) -> None:
-        ok = await self.client.connect()
+        try:
+            ok = await self.client.connect()
+        except Exception as e:
+            ok = False
+            self.log.lines.append(self.log.clean(f"{type(e).__name__}: {e}"))
         if not ok:
-            raise SystemExit("Connexion à Pocket Option impossible : SSID expiré ou mal copié ?")
+            detail = "\n".join(f"    {l}" for l in self.log.lines[-4:]) or "    (aucun détail)"
+            raise SystemExit("Connexion à Pocket Option impossible. Dernières erreurs :\n" + detail +
+                             "\nSi l'authentification est refusée : SSID expiré ou mal copié.")
 
     async def close(self) -> None:
         await self.client.disconnect()

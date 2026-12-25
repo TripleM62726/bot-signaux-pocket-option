@@ -48,7 +48,7 @@ class DayRisk:
 
     @property
     def stopped(self) -> bool:
-        return self.pnl_pct <= -self.stop_pct
+        return self.stop_pct > 0 and self.pnl_pct <= -self.stop_pct
 
     def record(self, r: int) -> None:
         if r > 0:
@@ -435,7 +435,7 @@ def main() -> None:
     ap.add_argument("--all-setups", action="store_true", help="Envoyer aussi les setups non gardés par le backtest (démo)")
     ap.add_argument("--stake", type=float, default=1.0, help="Mise conseillée en %% du capital")
     ap.add_argument("--payout", type=float, default=0.85)
-    ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital")
+    ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital (0 = désactivé)")
     ap.add_argument("--real", action="store_true", help="Se connecter au compte réel (par défaut : démo)")
     ap.add_argument("--profile", choices=["rapide", "complet"], default=os.environ.get("PROFIL", "rapide"),
                     help="rapide : EMA 50/80, démarre avec ~95 bougies · complet : EMA 50/200, 220 bougies")

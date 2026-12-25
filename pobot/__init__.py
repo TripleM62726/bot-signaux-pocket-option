@@ -1,7 +1,7 @@
 """Robot de signaux Pocket Option basé sur les setups des documents fournis."""
 import os as _os
 
-__version__ = "1.12"
+__version__ = "1.13"
 
 
 def _load_env_file(path: str = ".env") -> None:

@@ -86,6 +86,15 @@ python -m pobot.live --timeframe 60
   EMA 200) quand le setup l'exige.
 - Les news ne sont pas filtrées automatiquement : évite de trader autour des annonces.
 
+## Pré-alerte
+
+20 s avant la clôture de chaque bougie, le robot analyse la bougie en cours comme si elle était finie. S'il
+voit un signal probable, il envoie « ⏳ PRÉPARE-TOI » sur Telegram (ce n'est pas un signal d'entrée). À la
+clôture, ce message devient « ✅ CONFIRMÉ » (et le vrai signal « ENTRE MAINTENANT » part dans un nouveau
+message, donc avec notification) ou « ❌ ANNULÉ ». Réglage : `--prealert 20` (0 pour désactiver).
+Les pré-alertes et leur confirmation sont notées dans `enregistrements/journal_prealertes.csv` ; le
+journal des signaux et le backtest ne comptent que les signaux confirmés. La limite d'entrée reste 10 s.
+
 ## Profils de réglages
 
 - **rapide** (par défaut) : petite tendance EMA 50, grande tendance EMA 80, 90 bougies suffisent. Le robot

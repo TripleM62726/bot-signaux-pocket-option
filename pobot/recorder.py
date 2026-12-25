@@ -71,6 +71,19 @@ class Recorder:
                         "+".join(setups), utc(signal_ts), entry, exit_price,
                         "gagne" if result > 0 else "perdu" if result < 0 else "egalite"])
 
+    def add_prealert(self, asset: str, direction: str, candle_ts: int, confirmed: bool) -> None:
+        """Pré-alertes (20 s avant la clôture) et si elles ont été confirmées : pour mesurer leur fiabilité.
+        Le journal des signaux et le backtest ne comptent, eux, que les signaux confirmés."""
+        path = os.path.join(self.folder, "journal_prealertes.csv")
+        header = not os.path.exists(path)
+        with open(path, "a", newline="") as f:
+            w = csv.writer(f)
+            if header:
+                w.writerow(["date_utc", "actif", "direction", "bougie_utc", "confirmee"])
+            w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), asset, direction,
+                        datetime.fromtimestamp(candle_ts, timezone.utc).strftime("%Y-%m-%d %H:%M"),
+                        "oui" if confirmed else "non"])
+
     def archive(self, path: Optional[str] = None) -> Optional[str]:
         """Crée une archive .zip du dossier d'enregistrements. None s'il est vide."""
         files = [n for n in sorted(os.listdir(self.folder)) if n.endswith(".csv")]

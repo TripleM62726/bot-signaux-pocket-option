@@ -107,7 +107,7 @@ def test_timer_and_countdown():
         def __init__(self):
             self.edits = []
 
-        def edit_caption(self, mid, text):
+        def edit_text(self, mid, text):
             self.edits.append(text)
 
     n = FakeNotifier()
@@ -147,3 +147,14 @@ def test_fast_profile_starts_with_95_candles():
     ctx = build_context(cs, s)
     scan(cs, s, ctx=ctx)  # ne plante pas avec 95 bougies
     assert Settings.profile("complet").min_history == 220
+
+
+def test_prealert_text_and_journal(tmp_path):
+    from pobot.live import prealert_text
+    from pobot.recorder import Recorder
+    assert "PRÉPARE-TOI" in prealert_text("EURUSD_otc", "CALL", 1700000040)
+    assert "CONFIRMÉ" in prealert_text("EURUSD_otc", "CALL", 1700000040, "ok")
+    assert "ANNULÉ" in prealert_text("EURUSD_otc", "PUT", 1700000040, "ko")
+    rec = Recorder(str(tmp_path / "r"), 60)
+    rec.add_prealert("EURUSD_otc", "CALL", 1700000000, False)
+    assert "non" in open(tmp_path / "r" / "journal_prealertes.csv").read()

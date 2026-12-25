@@ -125,7 +125,7 @@ async def countdown(notifier: Notifier, message_id: Optional[int], make_text, ti
     while True:
         now = time.time()
         await asyncio.sleep(min(step, max(0.0, timing.deadline - now)) or step)
-        await asyncio.to_thread(notifier.edit_caption, message_id, make_text(time.time()))
+        await asyncio.to_thread(notifier.edit_text, message_id, make_text(time.time()))
         if time.time() >= timing.deadline:
             return
 
@@ -144,9 +144,24 @@ def bg_send(notifier: Notifier, text: str) -> None:
     asyncio.get_running_loop().run_in_executor(None, notifier.send, text)
 
 
-async def send_signal(notifier: Notifier, make_text, img: str, timing: "Timing") -> None:
-    mid = await asyncio.to_thread(notifier.send, make_text(time.time()), img)
-    await countdown(notifier, mid, make_text, timing)
+async def send_signal(notifier: Notifier, make_text, img_job, label: str, timing: "Timing") -> None:
+    """Le texte part tout de suite (c'est lui qui compte pour entrer), l'image suit juste après."""
+    mid = await asyncio.to_thread(notifier.send, make_text(time.time()))
+    keep(asyncio.create_task(countdown(notifier, mid, make_text, timing)))
+    img = await asyncio.to_thread(img_job)
+    await asyncio.to_thread(notifier.send, f"📊 Graphique : {label}", img)
+
+
+def prealert_text(asset: str, direction: str, entry_ts: int, state: str = "") -> str:
+    arrow = "BUY / CALL ⬆️" if direction == "CALL" else "SELL / PUT ⬇️"
+    name = asset.replace("_otc", " OTC")
+    if state == "ok":
+        return f"✅ CONFIRMÉ : {name} {arrow} (voir le signal juste en dessous)"
+    if state == "ko":
+        return f"❌ ANNULÉ : {name} {arrow}, pas de signal à la clôture. N'entre pas."
+    return (f"⏳ PRÉPARE-TOI : {name}, {arrow} probable\n"
+            f"Entrée possible sur la bougie de {hm(entry_ts)} si le signal est confirmé à la clôture.\n"
+            f"Ce n'est PAS encore un signal d'entrée : attends « ENTRE MAINTENANT ».")
 
 
 async def run(args) -> None:
@@ -165,6 +180,7 @@ async def run(args) -> None:
     retry_at: Dict[str, float] = {}
     warned_history: Dict[str, int] = {}
     last_seen: Dict[str, int] = {}
+    prealerts: Dict[str, tuple] = {}  # actif -> (direction, ts de la bougie, tâche d'envoi → id du message)
     pending: List[Pending] = []
     os.makedirs("signals", exist_ok=True)
     recorder = Recorder(args.record_dir, tf)
@@ -194,17 +210,60 @@ async def run(args) -> None:
     print(f"Robot démarré · version {__version__} · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
           f"{settings.min_history} bougies) · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
           f"Telegram {'en échec (console)' if tg_problem else 'actif'}", flush=True)
+    async def prealert_scan(close_ts: int) -> None:
+        """Quelques secondes avant la clôture : analyse la bougie en cours comme si elle était finie."""
+        for asset in args.assets:
+            if time.time() < retry_at.get(asset, 0) or time.time() > close_ts - 2:
+                continue
+            try:
+                cs = await feed.candles(asset, tf, count=args.history)
+            except SystemExit:
+                raise
+            except Exception:
+                continue
+            upto = [c for c in cs if c.ts < close_ts]  # bougies finies + bougie en cours
+            if len(upto) < settings.min_history + 1 or upto[-1].ts != close_ts - tf:
+                continue
+            enabled = None if args.all_setups else book.enabled(asset)
+            sig = scan(upto, settings, enabled, ctx=build_context(upto, settings))
+            if not sig:
+                continue
+            task = keep(asyncio.create_task(asyncio.to_thread(
+                notifier.send, prealert_text(asset, sig.direction, close_ts))))
+            prealerts[asset] = (sig.direction, sig.ts, task)
+            print(f"{asset} : pré-alerte {sig.direction} (clôture à {hm(close_ts, True)})", flush=True)
+
+    async def close_prealert(asset: str, pre: tuple, confirmed: bool) -> None:
+        direction, ts, task = pre
+        try:
+            mid = await task
+        except Exception:
+            mid = None
+        await asyncio.to_thread(notifier.edit_text, mid, prealert_text(asset, direction, ts + tf, "ok" if confirmed else "ko"))
+        try:
+            recorder.add_prealert(asset, direction, ts, confirmed)
+        except OSError:
+            pass
+        if not confirmed:
+            print(f"{asset} : pré-alerte {direction} annulée", flush=True)
+
     try:
         while True:
             now = time.time()
-            # Attendre la clôture de la prochaine bougie (+2 s de marge)
-            await asyncio.sleep(tf - (now % tf) + 2)
+            next_close = (int(now) // tf + 1) * tf
+            if args.prealert and next_close - now > args.prealert + 3 and not risk.stopped:
+                await asyncio.sleep(next_close - args.prealert - time.time())
+                await prealert_scan(next_close)
+            # Attendre la clôture de la bougie (+1 s pour recevoir le premier prix de la suivante)
+            await asyncio.sleep(max(0.0, next_close + 1 - time.time()))
             previous_day = risk.day
             risk.roll()
             if previous_day and risk.day != previous_day:
                 await asyncio.to_thread(export, f"journée du {previous_day}")
             cycle_start, ok_count, tried = time.time(), 0, 0
-            for asset in args.assets:
+            # Les paires pré-alertées d'abord : leur confirmation part le plus vite possible
+            order = [a for a in args.assets if a in prealerts] + [a for a in args.assets if a not in prealerts]
+            for asset in order:
                 if time.time() < retry_at.get(asset, 0):
                     continue
                 tried += 1
@@ -260,6 +319,10 @@ async def run(args) -> None:
                 ctx = build_context(closed, settings)
                 enabled = None if args.all_setups else book.enabled(asset)
                 sig = scan(closed, settings, enabled, ctx=ctx)
+                pre = prealerts.pop(asset, None)
+                if pre:
+                    confirmed = bool(sig) and sig.direction == pre[0] and sig.ts == pre[1]
+                    keep(asyncio.create_task(close_prealert(asset, pre, confirmed)))
                 if not sig:
                     continue
                 level = ctx.nearest_level(last.close) if any(s in ("R1", "R2", "R5", "R6", "R7", "R8", "R13", "R14", "UG8", "UG9") for s in sig.setups) else None
@@ -270,14 +333,17 @@ async def run(args) -> None:
                     continue
                 scores = [book.score(asset, sid) for sid in sig.setups]
                 best = best_score(scores)
-                img = render_signal(closed, sig.direction, asset, tf, sig.setups, level,
-                                    winrate=best.winrate if best else None,
-                                    trades=best.trades if best else None, timing=(timing.entry_start, timing.deadline, timing.expiry),
-                                    path=os.path.join("signals", f"{asset}_{last.ts}.png"))
+                def img_job(cl=closed, sg=sig, a=asset, lv=level, b=best, tm=timing, ts=last.ts):
+                    return render_signal(cl, sg.direction, a, tf, sg.setups, lv,
+                                         winrate=b.winrate if b else None, trades=b.trades if b else None,
+                                         timing=(tm.entry_start, tm.deadline, tm.expiry),
+                                         path=os.path.join("signals", f"{a}_{ts}.png"))
+
                 def make_text(now, a=asset, sg=sig, sc=scores, tm=timing):
                     return caption(a, sg, tf, risk, sc, tm, now)
 
-                keep(asyncio.create_task(send_signal(notifier, make_text, img, timing)))
+                keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
+                                                     f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
             if tried and ok_count == 0:
                 # Aucune paire ne répond : la connexion est sans doute morte, on la refait
@@ -309,6 +375,8 @@ def main() -> None:
     ap.add_argument("--real", action="store_true", help="Se connecter au compte réel (par défaut : démo)")
     ap.add_argument("--profile", choices=["rapide", "complet"], default=os.environ.get("PROFIL", "rapide"),
                     help="rapide : EMA 50/80, démarre avec ~95 bougies · complet : EMA 50/200, 220 bougies")
+    ap.add_argument("--prealert", type=int, default=20,
+                    help="Secondes avant la clôture pour la pré-alerte « Prépare-toi » (0 = désactivée)")
     ap.add_argument("--record-dir", default="enregistrements", help="Dossier des bougies et résultats enregistrés")
     ap.add_argument("--no-export", action="store_true", help="Ne pas envoyer l'archive quotidienne sur Telegram")
     asyncio.run(run(ap.parse_args()))

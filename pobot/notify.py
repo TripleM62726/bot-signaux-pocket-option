@@ -104,6 +104,16 @@ class Notifier:
             print(f"Envoi du fichier sur Telegram échoué : {e}", flush=True)
             return False
 
+    def edit_text(self, message_id: Optional[int], text: str) -> None:
+        """Modifie le texte d'un message déjà envoyé (minuterie, pré-alerte confirmée ou annulée)."""
+        if not self.enabled or message_id is None:
+            return
+        try:
+            body = json.dumps({"chat_id": self.chat_id, "message_id": message_id, "text": text}).encode()
+            self._call("editMessageText", body, "application/json")
+        except Exception:
+            pass
+
     def edit_caption(self, message_id: Optional[int], text: str) -> None:
         """Met à jour la légende d'une photo déjà envoyée (minuterie)."""
         if not self.enabled or message_id is None:

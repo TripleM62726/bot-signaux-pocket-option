@@ -59,6 +59,15 @@ jobs:
           # timeout arrête proprement le robot avant la limite GitHub de 6 h ; code 124 = arrêt normal.
           timeout --signal=INT 340m python -m pobot.live --timeframe 60 || [ $? -eq 124 ]
 
+      - name: Garder les enregistrements (bougies + résultats) pour le backtest
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: enregistrements-${{ github.run_id }}
+          path: enregistrements/
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Se relancer
         # Seulement si le robot a tourné normalement (pas de relance en boucle si le SSID a expiré).
         if: ${{ success() }}

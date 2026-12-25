@@ -19,6 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 from typing import Dict, List, Sequence, Tuple
 
+from . import __version__
 from .candles import Candle, load_csv
 from .context import Settings, build_context
 from .engine import blocked_reason, pattern_ok
@@ -94,11 +95,11 @@ def trades_of(candles: Sequence[Candle], settings: Settings) -> List[Trade]:
 
 
 def _trades_from_file(path: str, cache_dir: str | None = None, profile: str = "rapide") -> Tuple[str, int, List[Trade]]:
-    """Calcule (ou relit depuis le cache) les trades d'un fichier. Le cache dépend de la date du CSV."""
+    """Calcule (ou relit depuis le cache) les trades d'un fichier. Le cache dépend de la date du CSV et de la version du robot."""
     cache = None
     if cache_dir:
         os.makedirs(cache_dir, exist_ok=True)
-        cache = os.path.join(cache_dir, f"{os.path.basename(path)}.{profile}.{int(os.path.getmtime(path))}.json")
+        cache = os.path.join(cache_dir, f"{os.path.basename(path)}.{profile}.v{__version__}.{int(os.path.getmtime(path))}.json")
         if os.path.exists(cache):
             with open(cache) as f:
                 d = json.load(f)

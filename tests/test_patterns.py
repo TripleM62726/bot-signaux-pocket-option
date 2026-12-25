@@ -158,3 +158,101 @@ def test_prealert_text_and_journal(tmp_path):
     rec = Recorder(str(tmp_path / "r"), 60)
     rec.add_prealert("EURUSD_otc", "CALL", 1700000000, False)
     assert "non" in open(tmp_path / "r" / "journal_prealertes.csv").read()
+
+
+# --- Figures des documents : (ouverture, plus haut, plus bas, clôture) ; « y » = lu en pixels vers le bas
+
+def fig(*ohlc):
+    return [Candle(i * 60, -o, -h, -l, -c) for i, (o, h, l, c) in enumerate(ohlc)]
+
+
+def ctx_fig(atr, trend=0, level=None):
+    return Context(atr=atr, trend_small=trend, trend_big=trend, levels=[] if level is None else [-level], touch_tol=0.15 * atr)
+
+
+R13_RUN = [(1686, 1646, 1686, 1646), (1645, 1606, 1645, 1606), (1605, 1566, 1605, 1566), (1573, 1521, 1573, 1521)]
+
+
+def test_r13_needs_red_retest():
+    ctx = ctx_fig(45, 1, 1555)
+    assert det("R13", fig(*R13_RUN, (1520, 1502, 1560, 1548)), ctx) == "CALL"
+    assert det("R13", fig(*R13_RUN, (1521, 1480, 1521, 1481)), ctx) is None  # verte, sans retour au niveau
+
+
+def test_r15_r16_box_then_return():
+    r15 = fig((1554, 1554, 1588, 1588), (1589, 1589, 1625, 1625), (1625, 1586, 1625, 1586), (1593, 1571, 1593, 1571), (1585, 1585, 1644, 1644))
+    r16 = fig((344, 304, 344, 304), (304, 264, 304, 264), (262, 222, 262, 222), (222, 222, 266, 266), (267, 267, 311, 311),
+              (311, 261, 311, 261), (261, 192, 261, 192))
+    assert det("R15", r15, ctx_fig(45)) == "CALL"
+    assert det("R16", r16, ctx_fig(45)) == "PUT"
+    assert det("R15", r15[2:], ctx_fig(45)) is None  # sans la boîte de départ
+
+
+def test_r25_r26_body_engulfing_only():
+    assert det("R25", fig((229, 207, 310, 292), (293, 193, 293, 193), (197, 175, 241, 223)), ctx_fig(80)) == "CALL"
+    assert det("R26", fig((300, 235, 319, 250), (249, 249, 329, 329), (326, 289, 342, 305)), ctx_fig(70)) == "PUT"
+
+
+def test_ug1_ug2_line_between_pair():
+    ug1 = fig((182, 160, 256, 237), (237, 180, 256, 200), (199, 113, 218, 129), (118, 106, 160, 149), (149, 130, 220, 204))
+    ug2 = fig((229, 162, 243, 174), (174, 154, 208, 201), (201, 180, 248, 241), (240, 226, 293, 280), (280, 222, 289, 228),
+              (228, 180, 234, 208), (208, 154, 221, 165))
+    assert det("UG1", ug1, ctx_fig(60)) == "PUT"
+    assert det("UG2", ug2, ctx_fig(60)) == "CALL"
+    assert det("UG2", ug2[:-1], ctx_fig(60)) is None
+
+
+def test_quotex_sequences():
+    up8 = seq((1, 0), *[(i, i + 1) for i in range(8)])
+    down8 = seq((8, 9), *[(9 - i, 8 - i) for i in range(8)])
+    assert det("Q1", up8) == "CALL" and det("Q1", down8, DOWN) == "PUT"
+    assert det("Q1", up8 + [C(8, 9)]) is None  # seulement à la 8e bougie
+    assert det("Q6", seq((2, 1), (1, 2), (2, 1.2))) == "PUT"
+    assert det("Q7", seq((2, 1), (1, 2), (2, 3)), Context(atr=1.6, trend_small=0, trend_big=0)) == "PUT"
+    assert det("Q8", seq((1, 2), (2, 1), (1, 0)), Context(atr=1.6, trend_small=0, trend_big=0)) == "CALL"
+
+
+def test_quotex_levels_and_wicks():
+    flat = Context(atr=1.0, trend_small=0, trend_big=0, levels=[12.05], touch_tol=0.15)
+    assert det("Q2", seq((10, 11), (11, 12), (12, 11.2)), flat) == "PUT"
+    assert det("Q3", [C(10, 12), C(12, 10.5), C(10.5, 12, lo=9.5)], flat) == "PUT"
+    assert det("Q4", [C(11, 10, lo=9), C(10, 11)], flat) == "CALL"
+    assert det("Q4", seq((11, 10), (10, 11)), flat) is None
+    assert det("Q5", [C(14, 12, lo=11), C(12, 11, hi=12.6, lo=10.4), C(11, 12.3)], flat) == "PUT"
+    ggg, rrr = seq((1, 2), (2, 3), (3, 4)), seq((4, 3), (3, 2), (2, 1))
+    assert det("Q9", ggg + [C(4, 3, lo=2.4)]) == "CALL"
+    assert det("Q10H", rrr + [C(1, 2, hi=2.6)], DOWN) == "PUT" and det("Q10B", rrr + [C(1, 2, hi=2.6)], DOWN) is None
+    assert det("Q10B", rrr + [C(1, 2, lo=0.4)], DOWN) == "PUT"
+
+
+def test_quotex_v_reversal():
+    v = seq((9, 10), (10, 9), (9, 8), (8, 7), (7, 6), (6, 7), (7, 8), (8, 9), (9, 10.4))
+    assert det("Q15", v) == "PUT"
+    assert det("Q15", v[:-1]) is None
+    inv = [C(20 - c.open, 20 - c.close) for c in v]
+    assert det("Q15", inv) == "CALL"
+
+
+def test_quotex_continuation():
+    base = Context(atr=1.6, trend_small=1, trend_big=1)
+    down = Context(atr=1.6, trend_small=-1, trend_big=-1)
+    up3 = seq((3, 2), (2, 3), (3, 4), (4, 5))
+    assert det("Q16", up3 + [C(5, 4)], base) == "CALL" and det("Q16", up3 + [C(5, 4)], down) is None
+    assert det("Q22", up3 + [C(5, 4.6)], base) == "CALL" and det("Q22", up3 + [C(5, 3.5)], base) is None
+    dn3 = seq((4, 5), (5, 4), (4, 3), (3, 2))
+    assert det("Q17", dn3 + [C(2, 3)], down) == "PUT" and det("Q23", dn3 + [C(2, 2.4)], down) == "PUT"
+
+
+def test_quotex_big_candle_doji_and_shrinking():
+    r = Context(atr=1.6, trend_small=0, trend_big=0, touch_tol=0.1)
+    q18 = seq((10, 6), (6, 7), (7, 8), (8, 9), (9, 8))
+    assert det("Q18", q18, r) == "PUT"
+    assert det("Q19", [C(20 - c.open, 20 - c.close) for c in q18], r) == "CALL"
+    assert det("Q25", seq((10, 9.8), (9.8, 8.8), (8.8, 11)), r) == "CALL"
+    assert det("Q26", seq((1, 3), (3, 4.5), (4.5, 5.5), (5.5, 4.7), (4.7, 4.6)), r) == "CALL"
+
+
+def test_long_wick_setups_accept_hammer():
+    from pobot.engine import pattern_ok
+    cs = seq((1, 2), (2, 3), (3, 4)) + [C(4, 3.7, lo=2.9)]
+    assert pattern_ok(cs, SETUPS_BY_ID["Q9"]) and not pattern_ok(cs, SETUPS_BY_ID["Q16"])

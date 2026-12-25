@@ -176,7 +176,8 @@ async def run(args) -> None:
                 try:
                     cs = await feed.candles(asset, tf, count=args.history)
                     failures[asset] = 0
-                except SystemExit:
+                except SystemExit as e:
+                    notifier.send(f"⛔ Robot arrêté : {e}")
                     raise
                 except Exception as e:
                     failures[asset] = failures.get(asset, 0) + 1

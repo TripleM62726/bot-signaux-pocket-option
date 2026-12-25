@@ -105,6 +105,7 @@ class PocketOptionClient:
         self.log = log
         self.ws = None
         self.connected = False
+        self.authed = False
         self.last_error = ""
         self._reader: Optional[asyncio.Task] = None
         self._pinger: Optional[asyncio.Task] = None
@@ -130,7 +131,7 @@ class PocketOptionClient:
                 errors.append(f"{url.split('/')[2]} : {type(e).__name__}: {str(e)[:150]}")
             await self._drop()
         self.last_error = " | ".join(errors)
-        if any("refusé" in e for e in errors) and all(("refusé" in e) or ("1005" in e) for e in errors):
+        if any("refusé" in e for e in errors):
             raise AuthRefused(self.last_error)
         raise ConnectionError(self.last_error)
 
@@ -154,12 +155,16 @@ class PocketOptionClient:
             ev, _ = await asyncio.wait_for(fut, 15)
         except asyncio.TimeoutError:
             raise AuthRefused("authentification refusée (pas de réponse du serveur)")
+        except ConnectionError:
+            raise AuthRefused("authentification refusée (le serveur a fermé la session)")
         if ev != "successauth":
             raise AuthRefused("authentification refusée (NotAuthorized)")
+        self.authed = True
         self._pinger = asyncio.create_task(self._ping_loop())
 
     async def _drop(self) -> None:
         self.connected = False
+        self.authed = False
         for t in (self._pinger, self._reader):
             if t and not t.done() and t is not asyncio.current_task():
                 t.cancel()
@@ -248,7 +253,7 @@ class PocketOptionClient:
             raise
         except Exception as e:
             self.last_error = f"{type(e).__name__}: {str(e)[:150]}"
-        if self.connected:
+        if self.connected and self.authed:
             self.log(f"Connexion perdue ({self.last_error or 'fermée par le serveur'}), reconnexion...")
         await self._drop()
 

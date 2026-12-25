@@ -139,7 +139,7 @@ def alert(notifier: Notifier, text: str) -> None:
     """Alerte de panne (envoi direct) + marqueur pour que le workflow GitHub n'envoie pas la même."""
     notifier.send(text)
     try:
-        with open(ALERT_MARKER, "w") as f:
+        with open(ALERT_MARKER, "w", encoding="utf-8") as f:
             f.write(text)
     except OSError:
         pass

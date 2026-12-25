@@ -18,6 +18,8 @@ PO_UID=
 # Bot Telegram (créé avec @BotFather) et identifiant du chat qui reçoit les signaux
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
+# Réglages : rapide (démarre tout de suite, EMA 50/80) ou complet (EMA 50/200, environ 2 h d'attente)
+PROFIL=rapide
 """
 
 

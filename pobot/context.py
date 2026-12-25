@@ -73,6 +73,17 @@ class Settings:
     wild_range_atr: float = 3.0  # bougie > 3 ATR => marché qui fluctue trop
     min_history: int = 220
 
+    @classmethod
+    def profile(cls, name: str = "rapide") -> "Settings":
+        """« complet » : réglages d'origine (EMA 200, 220 bougies, environ 2 h d'attente au départ).
+        « rapide » : démarre avec les ~95 bougies que Pocket Option envoie tout de suite.
+        La grande tendance (EMA 80) réagit plus vite, donc elle est un peu moins fiable."""
+        if name == "complet":
+            return cls()
+        if name == "rapide":
+            return cls(ema_small=50, ema_big=80, atr_long_period=60, snr_lookback=80, min_history=90)
+        raise ValueError(f"profil inconnu : {name} (rapide ou complet)")
+
 
 @dataclass
 class Context:

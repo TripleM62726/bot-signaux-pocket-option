@@ -86,6 +86,15 @@ python -m pobot.live --timeframe 60
   EMA 200) quand le setup l'exige.
 - Les news ne sont pas filtrées automatiquement : évite de trader autour des annonces.
 
+## Profils de réglages
+
+- **rapide** (par défaut) : petite tendance EMA 50, grande tendance EMA 80, 90 bougies suffisent. Le robot
+  démarre avec la centaine de bougies que Pocket Option envoie tout de suite.
+- **complet** : EMA 50 / EMA 200, 220 bougies (environ 2 h d'accumulation au départ si l'historique long
+  n'est pas disponible). Grande tendance plus stable.
+
+Choix : `PROFIL=complet` dans `.env`, ou `--profile complet`. Le backtest accepte la même option.
+
 ## Enregistrements pour le backtest
 
 Pendant qu'il tourne, le robot enregistre dans `enregistrements/` :

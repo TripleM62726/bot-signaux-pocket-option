@@ -131,7 +131,7 @@ async def countdown(notifier: Notifier, message_id: Optional[int], make_text, ti
 
 
 async def run(args) -> None:
-    settings = Settings()
+    settings = Settings.profile(args.profile)
     book = StatsBook(args.stats)
     notifier = Notifier()
     risk = DayRisk(args.stake, args.payout, args.daily_stop)
@@ -159,7 +159,8 @@ async def run(args) -> None:
     if not book.loaded:
         notifier.send("🤖 Robot démarré (compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
                       "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
-    print(f"Robot démarré · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
+    print(f"Robot démarré · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
+          f"{settings.min_history} bougies) · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
           f"Telegram {'actif' if notifier.enabled else 'non configuré (console)'}", flush=True)
     try:
         while True:
@@ -260,6 +261,8 @@ def main() -> None:
     ap.add_argument("--payout", type=float, default=0.85)
     ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital")
     ap.add_argument("--real", action="store_true", help="Se connecter au compte réel (par défaut : démo)")
+    ap.add_argument("--profile", choices=["rapide", "complet"], default=os.environ.get("PROFIL", "rapide"),
+                    help="rapide : EMA 50/80, démarre avec ~95 bougies · complet : EMA 50/200, 220 bougies")
     ap.add_argument("--record-dir", default="enregistrements", help="Dossier des bougies et résultats enregistrés")
     ap.add_argument("--no-export", action="store_true", help="Ne pas envoyer l'archive quotidienne sur Telegram")
     asyncio.run(run(ap.parse_args()))

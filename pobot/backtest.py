@@ -93,18 +93,18 @@ def trades_of(candles: Sequence[Candle], settings: Settings) -> List[Trade]:
     return out
 
 
-def _trades_from_file(path: str, cache_dir: str | None = None) -> Tuple[str, int, List[Trade]]:
+def _trades_from_file(path: str, cache_dir: str | None = None, profile: str = "rapide") -> Tuple[str, int, List[Trade]]:
     """Calcule (ou relit depuis le cache) les trades d'un fichier. Le cache dépend de la date du CSV."""
     cache = None
     if cache_dir:
         os.makedirs(cache_dir, exist_ok=True)
-        cache = os.path.join(cache_dir, f"{os.path.basename(path)}.{int(os.path.getmtime(path))}.json")
+        cache = os.path.join(cache_dir, f"{os.path.basename(path)}.{profile}.{int(os.path.getmtime(path))}.json")
         if os.path.exists(cache):
             with open(cache) as f:
                 d = json.load(f)
             return d["asset"], d["n"], [tuple(t) for t in d["trades"]]
     candles = load_csv(path)
-    res = (asset_name(path), len(candles), trades_of(candles, Settings()))
+    res = (asset_name(path), len(candles), trades_of(candles, Settings.profile(profile)))
     if cache:
         with open(cache, "w") as f:
             json.dump({"asset": res[0], "n": res[1], "trades": res[2]}, f)
@@ -196,6 +196,8 @@ def main(argv: List[str] | None = None) -> None:
     ap.add_argument("--out", default="setup_stats.json", help="Statistiques lues par le robot live")
     ap.add_argument("--cache", default=".cache_trades", help="Dossier de cache des trades (vide = pas de cache)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--profile", choices=["rapide", "complet"], default="rapide",
+                    help="Mêmes réglages que le robot live (rapide : EMA 50/80 · complet : EMA 50/200)")
     args = ap.parse_args(argv)
 
     be = 1 / (1 + args.payout)
@@ -204,7 +206,7 @@ def main(argv: List[str] | None = None) -> None:
         split_ts = int(datetime.fromisoformat(args.split_date).replace(tzinfo=timezone.utc).timestamp())
 
     with ProcessPoolExecutor(max_workers=max(1, min(args.jobs, len(args.csv)))) as ex:
-        results = list(ex.map(_trades_from_file, args.csv, [args.cache] * len(args.csv)))
+        results = list(ex.map(_trades_from_file, args.csv, [args.cache] * len(args.csv), [args.profile] * len(args.csv)))
 
     all_trades: List[Trade] = [t for _, _, tr in results for t in tr]
     stamps = [t[0] for t in all_trades] or [0]

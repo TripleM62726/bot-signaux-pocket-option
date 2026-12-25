@@ -136,3 +136,14 @@ def test_poclient_parsing():
     assert parse_candle({"time": 1700000000000, "open": 1, "close": 2, "high": 3, "low": 0.5}) == (1700000000, 1, 3, 0.5, 2)
     cs = ticks_to_candles([[60, 1.0], [70, 1.5], [119, 0.8], [120, 1.1]], 60)
     assert cs == [(60, 1.0, 1.5, 0.8, 0.8), (120, 1.1, 1.1, 1.1, 1.1)]
+
+
+def test_fast_profile_starts_with_95_candles():
+    from pobot.context import Settings, build_context
+    from pobot.engine import scan
+    s = Settings.profile("rapide")
+    cs = _random_walk(95)
+    assert s.min_history <= 95 and s.ema_big + 5 <= 95
+    ctx = build_context(cs, s)
+    scan(cs, s, ctx=ctx)  # ne plante pas avec 95 bougies
+    assert Settings.profile("complet").min_history == 220

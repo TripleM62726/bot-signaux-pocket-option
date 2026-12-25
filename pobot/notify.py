@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import os
 import urllib.error
@@ -30,12 +31,30 @@ class Notifier:
     def __init__(self) -> None:
         self.token = os.environ.get("TELEGRAM_BOT_TOKEN")
         self.chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+        # Limite de Telegram (HTTP 429) : on n'envoie plus rien jusqu'à cette heure, puis on dit ce qui a été perdu
+        self.blocked_until = 0.0
+        self.blocked_since = 0.0
+        self.dropped = 0
+        self._last_edit = 0.0
 
     @property
     def enabled(self) -> bool:
         return bool(self.token and self.chat_id)
 
     def _call(self, method: str, req_body: bytes, ctype: str) -> Optional[dict]:
+        if time.time() < self.blocked_until:
+            self.dropped += 1
+            raise RuntimeError(f"Telegram en pause (limite d'envoi) encore {int(self.blocked_until - time.time())} s")
+        if self.dropped and method != "editMessageText" and method != "editMessageCaption":
+            n, since = self.dropped, self.blocked_since
+            self.dropped = 0
+            note = (f"⚠️ Telegram a bloqué le robot (trop de messages) de {time.strftime('%H:%M', time.localtime(since))} "
+                    f"à {time.strftime('%H:%M')} : {n} messages n'ont pas pu partir. Les bougies ont continué "
+                    f"d'être enregistrées.")
+            try:
+                self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": note}).encode(), "application/json")
+            except Exception:
+                pass
         req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/{method}", data=req_body,
                                      headers={"Content-Type": ctype})
         try:
@@ -52,6 +71,13 @@ class Notifier:
                 desc = json.loads(e.read()).get("description", "")
             except Exception:
                 desc = ""
+            if e.code == 429:
+                m = re.search(r"retry after (\d+)", desc)
+                wait = int(m.group(1)) if m else 30
+                if time.time() >= self.blocked_until:
+                    self.blocked_since = self.blocked_since if self.dropped else time.time()
+                self.blocked_until = time.time() + wait + 1
+                self.dropped += 1
             raise RuntimeError(f"HTTP {e.code} {desc}".strip()) from None
 
     def check(self) -> Optional[str]:
@@ -114,10 +140,14 @@ class Notifier:
         except Exception:
             pass
 
-    def edit_caption(self, message_id: Optional[int], text: str) -> None:
-        """Met à jour la légende d'une photo déjà envoyée (minuterie)."""
+    def edit_caption(self, message_id: Optional[int], text: str, final: bool = False) -> None:
+        """Met à jour la légende d'une photo déjà envoyée (minuterie). Hors message final (« trop tard »),
+        au plus une modification toutes les 4 s pour tout le robot, afin de rester sous la limite de Telegram."""
         if not self.enabled or message_id is None:
             return
+        if not final and time.time() - self._last_edit < 4:
+            return
+        self._last_edit = time.time()
         try:
             body = json.dumps({"chat_id": self.chat_id, "message_id": message_id, "caption": text}).encode()
             self._call("editMessageCaption", body, "application/json")

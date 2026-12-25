@@ -121,7 +121,7 @@ def caption(asset: str, sig: Signal, tf: int, risk: DayRisk, scores: List[Option
                       f"Mise : {risk.stake_pct:g} % du capital · Bilan du jour : {risk.pnl_pct:+.1f} %"])
 
 
-async def countdown(notifier: Notifier, message_id: Optional[int], make_text, timing: Timing, step: int = 2,
+async def countdown(notifier: Notifier, message_id: Optional[int], make_text, timing: Timing, step: int = 4,
                     photo: bool = False) -> None:
     """Met à jour la minuterie du message Telegram jusqu'à la limite d'entrée, puis affiche « trop tard »."""
     if message_id is None:
@@ -129,9 +129,12 @@ async def countdown(notifier: Notifier, message_id: Optional[int], make_text, ti
     while True:
         now = time.time()
         await asyncio.sleep(min(step, max(0.0, timing.deadline - now)) or step)
-        edit = notifier.edit_caption if photo else notifier.edit_text
-        await asyncio.to_thread(edit, message_id, make_text(time.time()))
-        if time.time() >= timing.deadline:
+        final = time.time() >= timing.deadline
+        if photo:
+            await asyncio.to_thread(notifier.edit_caption, message_id, make_text(time.time()), final)
+        elif final:
+            await asyncio.to_thread(notifier.edit_text, message_id, make_text(time.time()))
+        if final:
             return
 
 
@@ -210,6 +213,7 @@ async def run(args) -> None:
     tf = args.timeframe
     failures: Dict[str, int] = {}
     retry_at: Dict[str, float] = {}
+    stop_announced = False
     warned_history: Dict[str, int] = {}
     last_seen: Dict[str, int] = {}
     prealerts: Dict[str, tuple] = {}  # actif -> (direction, ts de la bougie, tâche d'envoi → id du message)
@@ -306,11 +310,14 @@ async def run(args) -> None:
             await asyncio.sleep(max(0.0, next_close + 1 - time.time()))
             previous_day = risk.day
             risk.roll()
+            if not risk.stopped:
+                stop_announced = False
             if previous_day and risk.day != previous_day:
                 await asyncio.to_thread(export, f"journée du {previous_day}")
             cycle_start, ok_count, tried = time.time(), 0, 0
             # Les paires pré-alertées d'abord : leur confirmation part le plus vite possible
             order = [a for a in args.assets if a in prealerts] + [a for a in args.assets if a not in prealerts]
+            results, stop_line = [], ""
             cycles = health.get("cycles", 0) + 1
             health["cycles"] = cycles
             for asset in order:
@@ -358,10 +365,10 @@ async def run(args) -> None:
                             pass
                         pending.remove(p)
                         label = "✅ Gagné" if r > 0 else "❌ Perdu" if r < 0 else "➖ Égalité"
-                        bg_send(notifier, f"{label} · {asset} {p.signal.direction} · Bilan du jour {risk.pnl_pct:+.1f} % "
-                                      f"({risk.wins} G / {risk.losses} P)")
-                        if risk.stopped:
-                            bg_send(notifier, f"⛔ Stop journalier atteint ({risk.pnl_pct:+.1f} %). Plus de signaux aujourd'hui.")
+                        results.append(f"{label} · {asset.replace('_otc', ' OTC')} {p.signal.direction}")
+                        if risk.stopped and not stop_announced:
+                            stop_announced = True
+                            stop_line = f"⛔ Stop journalier atteint ({risk.pnl_pct:+.1f} %). Plus de signaux aujourd'hui."
                 if last_seen.get(asset) == last.ts:
                     continue
                 last_seen[asset] = last.ts
@@ -396,6 +403,10 @@ async def run(args) -> None:
                 keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
                                                      f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
+            if results:
+                # Un seul message pour tous les résultats de la minute (moins d'envois vers Telegram)
+                bg_send(notifier, "\n".join(results + [f"Bilan du jour {risk.pnl_pct:+.1f} % ({risk.wins} G / {risk.losses} P)"]
+                                             + ([stop_line] if stop_line else [])))
             if tried and ok_count == 0:
                 # Aucune paire ne répond : la connexion est sans doute morte, on la refait
                 retry_at.clear()

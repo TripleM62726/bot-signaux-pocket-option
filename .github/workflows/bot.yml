@@ -61,6 +61,20 @@ jobs:
           # timeout arrête proprement le robot avant la limite GitHub de 6 h ; code 124 = arrêt normal.
           timeout --signal=INT 340m python -m pobot.live --timeframe 60 || [ $? -eq 124 ]
 
+      - name: Alerte Telegram si le robot s'est arrêté anormalement
+        # failure() : plantage, session refusée, machine arrêtée... Pas lors d'une relance normale
+        # (fin de tâche réussie) ni d'une annulation manuelle. Pas de doublon si le robot a déjà prévenu.
+        if: ${{ failure() }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -f .alerte_envoyee ] || [ -z "$TELEGRAM_BOT_TOKEN" ]; then exit 0; fi
+          curl -s -o /dev/null --max-time 20 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=⛔ Le robot GitHub s'est arrêté anormalement. Nouvel essai automatique dans l'heure. Détails : ${RUN_URL}" || true
+
       - name: Garder les enregistrements (bougies + résultats) pour le backtest
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

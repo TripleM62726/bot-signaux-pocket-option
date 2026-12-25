@@ -132,6 +132,19 @@ async def countdown(notifier: Notifier, message_id: Optional[int], make_text, ti
             return
 
 
+ALERT_MARKER = ".alerte_envoyee"
+
+
+def alert(notifier: Notifier, text: str) -> None:
+    """Alerte de panne (envoi direct) + marqueur pour que le workflow GitHub n'envoie pas la même."""
+    notifier.send(text)
+    try:
+        with open(ALERT_MARKER, "w") as f:
+            f.write(text)
+    except OSError:
+        pass
+
+
 _BG_TASKS: set = set()
 
 
@@ -186,7 +199,11 @@ async def run(args) -> None:
         print(f"Paires non OTC ignorées : {', '.join(others)}", flush=True)
     args.assets = [a for a in args.assets if a.endswith("_otc")]
     feed = PocketOptionFeed(demo=not args.real)
-    await feed.connect()
+    try:
+        await feed.connect()
+    except SystemExit as e:
+        alert(notifier, f"⛔ Robot arrêté au démarrage : {e}")
+        raise
     tf = args.timeframe
     failures: Dict[str, int] = {}
     retry_at: Dict[str, float] = {}
@@ -259,6 +276,22 @@ async def run(args) -> None:
         if not confirmed:
             print(f"{asset} : pré-alerte {direction} annulée", flush=True)
 
+    health = {"last_ok": time.time(), "alerted": False}
+
+    async def watchdog() -> None:
+        """Prévient si plus aucune bougie n'arrive depuis 5 min (connexion bloquée), puis quand ça repart."""
+        while True:
+            await asyncio.sleep(30)
+            silent = time.time() - health["last_ok"]
+            if silent > 300 and not health["alerted"]:
+                health["alerted"] = True
+                bg_send(notifier, f"⚠️ PANNE : plus aucune bougie reçue depuis {int(silent // 60)} min. "
+                                  f"Le robot essaie de se reconnecter.")
+            elif silent < 120 and health["alerted"]:
+                health["alerted"] = False
+                bg_send(notifier, "✅ Rétabli : les bougies arrivent de nouveau.")
+
+    keep(asyncio.create_task(watchdog()))
     try:
         while True:
             now = time.time()
@@ -282,9 +315,10 @@ async def run(args) -> None:
                 try:
                     cs = await feed.candles(asset, tf, count=args.history)
                     failures[asset] = 0
+                    health["last_ok"] = time.time()
                     ok_count += 1
                 except SystemExit as e:
-                    notifier.send(f"⛔ Robot arrêté : {e}")
+                    alert(notifier, f"⛔ Robot arrêté : {e}")
                     raise
                 except Exception as e:
                     failures[asset] = failures.get(asset, 0) + 1
@@ -363,7 +397,7 @@ async def run(args) -> None:
                 try:
                     await feed.reconnect()
                 except SystemExit as e:
-                    notifier.send(f"⛔ Robot arrêté : {e}")
+                    alert(notifier, f"⛔ Robot arrêté : {e}")
                     raise
             elif time.time() - cycle_start > 8:
                 print(f"(lecture des paires lente : {time.time() - cycle_start:.0f} s ; les derniers signaux "
@@ -391,7 +425,14 @@ def main() -> None:
                     help="Secondes avant la clôture pour la pré-alerte « Prépare-toi » (0 = désactivée)")
     ap.add_argument("--record-dir", default="enregistrements", help="Dossier des bougies et résultats enregistrés")
     ap.add_argument("--no-export", action="store_true", help="Ne pas envoyer l'archive quotidienne sur Telegram")
-    asyncio.run(run(ap.parse_args()))
+    args = ap.parse_args()
+    try:
+        asyncio.run(run(args))
+    except (KeyboardInterrupt, SystemExit):
+        raise  # arrêt normal (fin de tâche, fenêtre fermée) ou déjà signalé
+    except BaseException as e:
+        alert(Notifier(), f"⛔ Robot planté : {type(e).__name__}: {str(e)[:300]}")
+        raise
 
 
 if __name__ == "__main__":

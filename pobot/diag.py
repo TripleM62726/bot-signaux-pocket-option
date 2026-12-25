@@ -135,12 +135,12 @@ async def main() -> None:
     m = re.search(r'user_agent";s:\d+:"([^"]+)"', raw)
     if raw.startswith("a:") and m:
         await probe(URLS[0], auth, dict(HEADERS, **{"User-Agent": m.group(1)}), "(démo, user-agent du cookie)")
-    print("\nTest final avec la bibliothèque du robot (connexion + 5 bougies EURUSD_otc) :")
+    print("\nTest final avec la bibliothèque du robot (connexion + historique EURUSD_otc) :")
     from .feed import PocketOptionFeed
     feed = PocketOptionFeed()
     try:
         await asyncio.wait_for(feed.connect(), 60)
-        cs = await asyncio.wait_for(feed.candles("EURUSD_otc", 60, count=5), 30)
+        cs = await asyncio.wait_for(feed.candles("EURUSD_otc", 60, count=300), 90)
         print(f"  ✓ ROBOT CONNECTÉ : {len(cs)} bougies reçues" + (f", dernier cours {cs[-1].close}" if cs else ""))
     except BaseException as e:
         print(f"  ✗ échec : {type(e).__name__}: {str(e)[:200]}")

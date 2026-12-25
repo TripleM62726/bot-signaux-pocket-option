@@ -1,7 +1,7 @@
-"""Lecture des bougies Pocket Option via la bibliothèque non officielle pocketoptionapi-async.
+"""Lecture des bougies Pocket Option (client WebSocket maison, pobot/poclient.py).
 
-LECTURE SEULE : ce module n'appelle jamais place_order. Le SSID est lu dans la variable
-d'environnement PO_SSID et n'est jamais écrit dans un fichier ni dans les logs.
+LECTURE SEULE : aucun ordre n'est jamais envoyé. Le SSID est lu dans la variable d'environnement
+PO_SSID (ou le fichier .env) et n'est jamais écrit dans un fichier ni affiché.
 """
 from __future__ import annotations
 
@@ -11,12 +11,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from .candles import Candle
-
-
-def _to_candle(c) -> Candle:
-    ts = c.timestamp
-    ts = int(ts.timestamp()) if isinstance(ts, datetime) else int(ts)
-    return Candle(ts, float(c.open), float(c.high), float(c.low), float(c.close))
+from .poclient import AuthRefused, PocketOptionClient
 
 
 def build_auth(raw: str, uid: Optional[str] = None, demo: bool = True) -> str:
@@ -45,65 +40,43 @@ def build_auth(raw: str, uid: Optional[str] = None, demo: bool = True) -> str:
     return '42["auth",' + json.dumps(data, separators=(",", ":")) + "]"
 
 
-class _SafeLog:
-    """Garde les derniers avertissements/erreurs de la bibliothèque, SSID masqué."""
-
-    def __init__(self, secrets: List[str]) -> None:
-        self.secrets = [x for x in secrets if x and len(x) >= 6]
-        self.lines: List[str] = []
-
-    def clean(self, text: str) -> str:
-        for sec in self.secrets:
-            text = text.replace(sec, "***")
-        return text
-
-    def sink(self, message) -> None:
-        rec = message.record
-        line = self.clean(f"{rec['level'].name} {rec['message']}")
-        self.lines = (self.lines + [line])[-8:]
-        if rec["level"].no >= 40:  # ERROR et plus : affiché tout de suite
-            print(f"  [bibliothèque] {line}", flush=True)
-
-
 class PocketOptionFeed:
-    def __init__(self, ssid: Optional[str] = None, demo: bool = True) -> None:
-        from loguru import logger
-        from pocketoptionapi_async import AsyncPocketOptionClient
-
+    def __init__(self, ssid: Optional[str] = None, demo: bool = True, urls: Optional[List[str]] = None) -> None:
         ssid = ssid or os.environ.get("PO_SSID")
         if not ssid:
             raise SystemExit("Variable d'environnement PO_SSID manquante (voir README).")
         raw = ssid
-        ssid = build_auth(ssid, demo=demo)
+        auth = build_auth(ssid, demo=demo)
         try:
-            session = json.loads(ssid[2:])[1].get("session", "")
+            session = str(json.loads(auth[2:])[1].get("session", ""))
         except Exception:
             session = ""
-        self.log = _SafeLog([raw.strip(), ssid, str(session)])
-        # persistent_connection=False : le mode « persistant » de pocketoptionapi-async 2.0.1 est cassé
-        # (connection_keep_alive.py fait « from models import ... » → ModuleNotFoundError à chaque
-        # connexion). Le mode normal se reconnecte aussi tout seul (auto_reconnect).
-        logger.remove()
-        logger.add(self.log.sink, level="WARNING")
-        self.client = AsyncPocketOptionClient(ssid, is_demo=demo, persistent_connection=False,
-                                              auto_reconnect=True, enable_logging=True)
+        self._secrets = [x for x in (raw.strip(), auth, session) if x and len(x) >= 6]
+        self.client = PocketOptionClient(auth, demo=demo, log=self._log, urls=urls)
+
+    def _clean(self, text: str) -> str:
+        for sec in self._secrets:
+            text = text.replace(sec, "***")
+        return text
+
+    def _log(self, text: str) -> None:
+        print(self._clean(text), flush=True)
 
     async def connect(self) -> None:
         try:
-            ok = await self.client.connect()
+            await self.client.connect()
+        except AuthRefused as e:
+            raise SystemExit("Connexion à Pocket Option refusée : " + self._clean(str(e)) +
+                             "\nLe SSID a probablement expiré : recopie la ligne 42[\"auth\",...] du compte démo.")
         except Exception as e:
-            ok = False
-            self.log.lines.append(self.log.clean(f"{type(e).__name__}: {e}"))
-        if not ok:
-            detail = "\n".join(f"    {l}" for l in self.log.lines[-4:]) or "    (aucun détail)"
-            raise SystemExit("Connexion à Pocket Option impossible. Dernières erreurs :\n" + detail +
-                             "\nSi l'authentification est refusée : SSID expiré ou mal copié.")
+            raise SystemExit("Connexion à Pocket Option impossible : " + self._clean(str(e)))
 
     async def close(self) -> None:
-        await self.client.disconnect()
+        await self.client.close()
 
     async def candles(self, asset: str, timeframe_s: int, count: int = 300,
                       end_time: Optional[datetime] = None) -> List[Candle]:
-        raw = await self.client.get_candles(asset, timeframe_s, count=count, end_time=end_time)
-        out = sorted({c.ts: c for c in map(_to_candle, raw)}.values(), key=lambda c: c.ts)
-        return out
+        try:
+            return await self.client.candles(asset, timeframe_s, count)
+        except AuthRefused as e:
+            raise SystemExit("Pocket Option refuse la session (SSID expiré ?) : " + self._clean(str(e)))

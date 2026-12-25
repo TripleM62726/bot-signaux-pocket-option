@@ -128,3 +128,11 @@ def test_recorder(tmp_path):
     rec.add_result("EURUSD_otc", "CALL", ["R3"], cs[0].ts, 1.0, 1.1, 1)
     z = rec.archive(str(tmp_path / "a.zip"))
     assert sorted(zipfile.ZipFile(z).namelist()) == ["EURUSD_otc_60s.csv", "journal_signaux.csv"]
+
+
+def test_poclient_parsing():
+    from pobot.poclient import parse_candle, ticks_to_candles
+    assert parse_candle([1700000000, 1.0, 1.2, 1.3, 0.9]) == (1700000000, 1.0, 1.3, 0.9, 1.2)
+    assert parse_candle({"time": 1700000000000, "open": 1, "close": 2, "high": 3, "low": 0.5}) == (1700000000, 1, 3, 0.5, 2)
+    cs = ticks_to_candles([[60, 1.0], [70, 1.5], [119, 0.8], [120, 1.1]], 60)
+    assert cs == [(60, 1.0, 1.5, 0.8, 0.8), (120, 1.1, 1.1, 1.1, 1.1)]

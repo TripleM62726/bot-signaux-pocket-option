@@ -110,7 +110,7 @@ python -m pytest -q
 
 ## Avertissements
 
-- Accès Pocket Option **non officiel** (bibliothèque `pocketoptionapi-async`) : peut casser à tout
+- Accès Pocket Option **non officiel** (client WebSocket maison, `pobot/poclient.py`) : peut casser à tout
   moment et peut aller contre les conditions de Pocket Option. Le robot ne passe jamais d'ordre.
 - Les taux affichés sont **historiques** : ils ne garantissent rien pour le trade suivant.
 - Commence sur le compte démo, comme le recommandent les deux documents.

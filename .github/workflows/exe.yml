@@ -26,9 +26,8 @@ jobs:
       - name: Compiler
         run: >
           pyinstaller --onefile --console --name RobotSignaux
-          --collect-submodules pocketoptionapi_async
           --collect-submodules pobot
-          --exclude-module selenium --exclude-module webdriver_manager --exclude-module pytest
+          --exclude-module pytest
           lanceur.py
       - name: Vérifier que le .exe démarre
         shell: bash

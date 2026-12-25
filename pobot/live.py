@@ -22,8 +22,9 @@ from .notify import Notifier
 from .recorder import Recorder
 from .stats import SetupScore, StatsBook
 
+# Paires OTC uniquement (demande de l'utilisateur, 2026-12-25)
 DEFAULT_ASSETS = ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc", "AUDUSD_otc", "EURJPY_otc",
-                  "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "EURJPY"]
+                  "USDCAD_otc", "USDCHF_otc", "NZDUSD_otc"]
 
 
 @dataclass
@@ -109,7 +110,8 @@ def caption(asset: str, sig: Signal, tf: int, risk: DayRisk, scores: List[Option
             timing: Timing, now: float) -> str:
     arrow = "🟢 BUY / CALL ⬆️" if sig.direction == "CALL" else "🔴 SELL / PUT ⬇️"
     best = best_score(scores)
-    head = f"Réussite sur périodes jamais vues : {best.winrate:.0%}" if best else "Réussite : inconnue (lance le backtest)"
+    head = (f"Réussite sur périodes jamais vues : {best.winrate:.0%}" if best else
+            "⚠️ Réussite inconnue : signal NON validé par un backtest (reste sur le démo)")
     return "\n".join([arrow, timer_line(timing, now), f"Actif : {asset.replace('_otc', ' OTC')}", head,
                       f"Expiration : {tf // 60} min",
                       "Setups :", *score_lines(scores, sig),
@@ -133,9 +135,16 @@ async def run(args) -> None:
     book = StatsBook(args.stats)
     notifier = Notifier()
     risk = DayRisk(args.stake, args.payout, args.daily_stop)
+    others = [a for a in args.assets if not a.endswith("_otc")]
+    if others:
+        print(f"Paires non OTC ignorées : {', '.join(others)}", flush=True)
+    args.assets = [a for a in args.assets if a.endswith("_otc")]
     feed = PocketOptionFeed(demo=not args.real)
     await feed.connect()
     tf = args.timeframe
+    failures: Dict[str, int] = {}
+    retry_at: Dict[str, float] = {}
+    warned_history: Dict[str, int] = {}
     last_seen: Dict[str, int] = {}
     pending: List[Pending] = []
     os.makedirs("signals", exist_ok=True)
@@ -147,6 +156,9 @@ async def run(args) -> None:
         path = recorder.archive()
         if path:
             notifier.send_file(path, f"📦 Enregistrements pour le backtest ({reason}) : bougies + résultats des signaux")
+    if not book.loaded:
+        notifier.send("🤖 Robot démarré (compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
+                      "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
     print(f"Robot démarré · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
           f"Telegram {'actif' if notifier.enabled else 'non configuré (console)'}", flush=True)
     try:
@@ -159,10 +171,20 @@ async def run(args) -> None:
             if previous_day and risk.day != previous_day:
                 await asyncio.to_thread(export, f"journée du {previous_day}")
             for asset in args.assets:
+                if time.time() < retry_at.get(asset, 0):
+                    continue
                 try:
                     cs = await feed.candles(asset, tf, count=args.history)
+                    failures[asset] = 0
+                except SystemExit:
+                    raise
                 except Exception as e:
-                    print(f"{asset} : lecture impossible ({e})", flush=True)
+                    failures[asset] = failures.get(asset, 0) + 1
+                    if failures[asset] <= 3:
+                        print(f"{asset} : lecture impossible ({e})", flush=True)
+                    if failures[asset] == 3:
+                        retry_at[asset] = time.time() + 600
+                        print(f"{asset} : mis de côté 10 min après 3 échecs", flush=True)
                     continue
                 closed = [c for c in cs if c.ts + tf <= time.time()]
                 try:
@@ -170,6 +192,10 @@ async def run(args) -> None:
                 except OSError as e:
                     print(f"{asset} : enregistrement impossible ({e})", flush=True)
                 if len(closed) < settings.min_history:
+                    if warned_history.get(asset) != len(closed) // 30:
+                        warned_history[asset] = len(closed) // 30
+                        print(f"{asset} : historique {len(closed)}/{settings.min_history} bougies, "
+                              f"signaux dès qu'il est complet (il s'allonge chaque minute)", flush=True)
                     continue
                 last = closed[-1]
                 # Résultats des signaux précédents

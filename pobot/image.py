@@ -110,7 +110,7 @@ def render_signal(candles: Sequence[Candle], direction: str, asset: str, timefra
         except (OSError, OverflowError, ValueError):  # Windows : dates très anciennes
             return datetime.utcfromtimestamp(t).strftime(f)
     d.text((28, H - 70), f"ENTRÉE : bougie de {loc(start)}  ·  entrer avant {loc(deadline, '%H:%M:%S')}  ·  fin {loc(expiry)}"
-           f"   ·   {', '.join(setups)}", font=_font(19, True), fill=TEXT)
+           f"   ·   {', '.join(setups[:3])}{f' +{len(setups) - 3}' if len(setups) > 3 else ''}", font=_font(19, True), fill=TEXT)
     d.text((28, H - 38), "Mise conseillée : 1–2 % du capital  ·  Stop du jour à −10 %  ·  Pas de trade pendant les news",
            font=_font(16), fill=MUTED)
     img.save(path)

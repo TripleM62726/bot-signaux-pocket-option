@@ -25,13 +25,13 @@ def blocked_reason(cs: Sequence[Candle], ctx: Context) -> Optional[str]:
 
 
 def pattern_ok(cs: Sequence[Candle], setup: Setup) -> bool:
-    """Règle des documents : pas de doji ni de marteau dans le pattern (sauf setups doji)."""
+    """Règle des documents : pas de doji ni de marteau dans le pattern (sauf setups qui les prévoient)."""
     if setup.allow_doji:
         return True
     window = cs[-setup.lookback:]
     if any(is_doji(c) for c in window):
         return False
-    return not is_hammer(cs[-1])
+    return setup.allow_hammer or not is_hammer(cs[-1])
 
 
 def scan(cs: Sequence[Candle], settings: Settings, enabled: Optional[Iterable[str]] = None,

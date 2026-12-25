@@ -1,0 +1,39 @@
+name: Analyse des enregistrements OTC
+
+# Lit les enregistrements déjà livrés par le robot, sans le déranger. N'affiche que des statistiques.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["pobot/analyse.py", ".github/workflows/analyse.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Récupérer et fusionner les enregistrements
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p _prev fusion
+          # Du plus ancien au plus récent : la dernière version d'une bougie l'emporte.
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.name|startswith("enregistrements-")) | select(.expired|not)] | sort_by(.created_at) | .[].id' > ids
+          n=100
+          while read -r id; do
+            n=$((n+1)); mkdir -p "_prev/$n"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "_prev/$n.zip"
+            unzip -oq "_prev/$n.zip" -d "_prev/$n"
+          done < ids
+          python -m pobot.merge_records fusion _prev/*/
+      - name: Analyse
+        run: python -m pobot.analyse fusion

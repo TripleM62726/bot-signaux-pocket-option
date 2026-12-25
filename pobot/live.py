@@ -24,7 +24,10 @@ from .stats import SetupScore, StatsBook
 
 # Paires OTC uniquement (demande de l'utilisateur, 2026-12-25)
 DEFAULT_ASSETS = ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc", "AUDUSD_otc", "EURJPY_otc",
-                  "USDCAD_otc", "USDCHF_otc", "NZDUSD_otc"]
+                  "USDCAD_otc", "USDCHF_otc", "NZDUSD_otc",
+                  # Ajoutées en v1.11 (paires de devises OTC à 86-92 % de gain sur Pocket Option le 25/12/2026)
+                  "EURGBP_otc", "EURCHF_otc", "GBPJPY_otc", "AUDCAD_otc", "AUDCHF_otc", "USDCNH_otc",
+                  "NZDJPY_otc"]
 
 
 @dataclass
@@ -308,6 +311,8 @@ async def run(args) -> None:
             cycle_start, ok_count, tried = time.time(), 0, 0
             # Les paires pré-alertées d'abord : leur confirmation part le plus vite possible
             order = [a for a in args.assets if a in prealerts] + [a for a in args.assets if a not in prealerts]
+            cycles = health.get("cycles", 0) + 1
+            health["cycles"] = cycles
             for asset in order:
                 if time.time() < retry_at.get(asset, 0):
                     continue
@@ -402,6 +407,8 @@ async def run(args) -> None:
             elif time.time() - cycle_start > 8:
                 print(f"(lecture des paires lente : {time.time() - cycle_start:.0f} s ; les derniers signaux "
                       f"risquent d'arriver trop tard)", flush=True)
+            if cycles % 60 == 1:
+                print(f"Cycle {cycles} : {ok_count}/{tried} paires lues en {time.time() - cycle_start:.1f} s", flush=True)
     finally:
         await feed.close()
 

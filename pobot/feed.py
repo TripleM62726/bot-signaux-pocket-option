@@ -74,6 +74,12 @@ class PocketOptionFeed:
     async def close(self) -> None:
         await self.client.close()
 
+    async def reconnect(self) -> None:
+        try:
+            await self.client.reconnect()
+        except AuthRefused as e:
+            raise SystemExit("Pocket Option refuse la session (SSID expiré ?) : " + self._clean(str(e)))
+
     async def candles(self, asset: str, timeframe_s: int, count: int = 300,
                       end_time: Optional[datetime] = None) -> List[Candle]:
         try:

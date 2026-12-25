@@ -1,6 +1,8 @@
 """Robot de signaux Pocket Option basé sur les setups des documents fournis."""
 import os as _os
 
+__version__ = "1.4 (25/12/2026)"
+
 
 def _load_env_file(path: str = ".env") -> None:
     """Charge les secrets du fichier .env (s'il existe) sans écraser les variables déjà définies.

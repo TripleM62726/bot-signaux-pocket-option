@@ -53,6 +53,7 @@ def main() -> None:
     import pobot  # charge le .env
     from pobot import diag, live
 
+    print(f"RobotSignaux version {pobot.__version__}\n")
     print("=== Test de connexion à Pocket Option ===")
     try:
         asyncio.run(diag.main())

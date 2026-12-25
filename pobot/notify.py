@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 import uuid
 from typing import Optional
@@ -36,7 +37,32 @@ class Notifier:
     def _call(self, method: str, req_body: bytes, ctype: str) -> Optional[dict]:
         req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/{method}", data=req_body,
                                      headers={"Content-Type": ctype})
-        return json.loads(urllib.request.urlopen(req, timeout=15).read())
+        try:
+            return json.loads(urllib.request.urlopen(req, timeout=15).read())
+        except urllib.error.HTTPError as e:
+            # Telegram explique l'erreur dans le corps de la réponse (sans jamais renvoyer le token)
+            try:
+                desc = json.loads(e.read()).get("description", "")
+            except Exception:
+                desc = ""
+            raise RuntimeError(f"HTTP {e.code} {desc}".strip()) from None
+
+    def check(self) -> Optional[str]:
+        """Envoie un message de test. Renvoie None si Telegram marche, sinon l'explication du problème."""
+        if not self.enabled:
+            return "TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID manquant dans .env"
+        try:
+            self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": "✅ Robot connecté à Telegram"}).encode(),
+                       "application/json")
+            return None
+        except Exception as e:
+            msg = str(e).replace(self.token or "\0", "***")
+            if "403" in msg or "chat not found" in msg or "400" in msg:
+                msg += (" → ouvre ton bot dans Telegram et appuie sur « Démarrer » (/start), puis vérifie "
+                        "TELEGRAM_CHAT_ID : c'est TON identifiant (donné par @userinfobot), pas celui du bot.")
+            elif "401" in msg or "404" in msg:
+                msg += " → TELEGRAM_BOT_TOKEN incorrect : recopie le token donné par @BotFather."
+            return msg
 
     def send(self, text: str, image_path: Optional[str] = None) -> Optional[int]:
         """Envoie le message (avec image si fournie). Renvoie l'identifiant Telegram du message."""
@@ -52,7 +78,7 @@ class Notifier:
                                  "application/json")
             return (res or {}).get("result", {}).get("message_id")
         except Exception as e:  # on ne bloque jamais le robot pour une alerte ratée
-            print(f"Envoi Telegram échoué : {e}\n{text}", flush=True)
+            print(f"Envoi Telegram échoué : {str(e).replace(self.token or chr(0), '***')}\n{text}", flush=True)
             return None
 
     def send_file(self, path: str, caption: str = "") -> bool:

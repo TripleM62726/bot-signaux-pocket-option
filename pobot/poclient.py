@@ -116,6 +116,7 @@ class PocketOptionClient:
         self.offset_s = 0  # décalage horaire du serveur, appris sur les bougies reçues
         self.store: Dict[Tuple[str, int], Dict[int, Tuple[float, float, float, float, float]]] = {}
         self._history_ok = True  # loadHistoryPeriod répond-il ?
+        self.last_rx = 0.0
 
     # ---------- connexion ----------
     async def connect(self) -> None:
@@ -184,6 +185,11 @@ class PocketOptionClient:
     async def close(self) -> None:
         await self._drop()
 
+    async def reconnect(self) -> None:
+        self.log("Aucune paire ne répond : reconnexion...")
+        await self._drop()
+        await self.ensure()
+
     async def ensure(self) -> None:
         """Reconnecte si besoin, avec une attente croissante (5 s, 10 s, 20 s... 2 min max)."""
         if self.connected:
@@ -208,7 +214,31 @@ class PocketOptionClient:
         self._waiters.append((pred, fut))
         return fut
 
+    def _on_stream(self, data: Any) -> None:
+        """updateStream : [[actif, ts, prix], ...] → met à jour la bougie en cours de chaque actif suivi."""
+        if not isinstance(data, list):
+            return
+        for t in data:
+            if not (isinstance(t, (list, tuple)) and len(t) >= 3):
+                continue
+            asset, ts, price = str(t[0]), _as_float(t[1]), _as_float(t[2])
+            if ts is None or price is None:
+                continue
+            if ts > 1e11:
+                ts /= 1000.0
+            for (a, tf), book in self.store.items():
+                if a != asset or not book:
+                    continue
+                k = int((ts - self.offset_s) // tf * tf)
+                if k < max(book):
+                    continue
+                c = book.get(k)
+                book[k] = (k, price, price, price, price) if c is None else \
+                    (k, c[1], max(c[2], price), min(c[3], price), price)
+
     def _dispatch(self, event: str, data: Any) -> None:
+        if event == "updateStream":
+            self._on_stream(data)
         for item in list(self._waiters):
             pred, fut = item
             if fut.done():
@@ -225,6 +255,7 @@ class PocketOptionClient:
     async def _read_loop(self) -> None:
         try:
             async for msg in self.ws:
+                self.last_rx = time.time()
                 if isinstance(msg, (bytes, bytearray)):
                     event = self._pending_binary.pop(0) if self._pending_binary else "binary"
                     try:
@@ -235,12 +266,14 @@ class PocketOptionClient:
                     continue
                 if msg == "2":
                     await self.ws.send("3")
-                elif msg.startswith("451-"):
+                elif msg.startswith("45") and "-" in msg[:8]:
+                    # Événement Socket.IO binaire « 45N-[nom, ...] » suivi de N pièces jointes binaires
                     try:
+                        n = int(msg[2:msg.index("-")] or 1)
                         arr = json.loads(msg[msg.index("["):])
-                        self._pending_binary.append(str(arr[0]))
+                        self._pending_binary.extend([str(arr[0])] * max(1, n))
                     except Exception:
-                        pass
+                        self._pending_binary.append("binary")
                 elif msg.startswith("42"):
                     try:
                         arr = json.loads(msg[2:])
@@ -261,6 +294,13 @@ class PocketOptionClient:
         try:
             while self.connected:
                 await asyncio.sleep(20)
+                if self.last_rx and time.time() - self.last_rx > 75:
+                    # Plus rien reçu depuis 75 s (le serveur pingue toutes les ~25 s) : connexion morte
+                    self.last_error = "plus de données du serveur depuis 75 s"
+                    transport = getattr(self.ws, "transport", None)
+                    if transport is not None:
+                        transport.abort()  # fait sortir la boucle de lecture, qui déclenche la reconnexion
+                    return
                 if self.ws is not None:
                     await self.ws.send('42["ps"]')
         except asyncio.CancelledError:
@@ -317,14 +357,14 @@ class PocketOptionClient:
 
     async def candles(self, asset: str, tf: int, count: int = 300) -> List[Candle]:
         await self.ensure()
-        fut = self._wait_for(lambda ev, d: ev in HISTORY_EVENTS and isinstance(d, dict)
-                             and str(d.get("asset", asset)) == asset)
+        fut = self._wait_for(lambda ev, d: isinstance(d, dict) and str(d.get("asset", "")) == asset
+                             and (ev in HISTORY_EVENTS or isinstance(d.get("candles"), list)) and "index" not in d)
         try:
             await self._send('42["changeSymbol",' + json.dumps({"asset": asset, "period": tf}) + "]")
-            _, data = await asyncio.wait_for(fut, 10)
+            _, data = await asyncio.wait_for(fut, 6)
         except asyncio.TimeoutError:
             fut.cancel()
-            raise TimeoutError(f"pas de réponse pour {asset} (actif inconnu ou fermé ?)")
+            raise TimeoutError(f"pas de réponse pour {asset}")
         except ConnectionError:
             await self.ensure()
             raise
@@ -343,8 +383,7 @@ class PocketOptionClient:
                 return
             oldest = min(book) if book else int(time.time())
             index = int(time.time() * 100) + random.randint(0, 99)
-            fut = self._wait_for(lambda ev, d, i=index: ev.startswith("loadHistoryPeriod") and isinstance(d, dict)
-                                 and int(d.get("index", -1) or -1) == i)
+            fut = self._wait_for(lambda ev, d, i=index: isinstance(d, dict) and str(d.get("index", "")) == str(i))
             payload = {"asset": asset, "index": index, "time": oldest + self.offset_s,
                        "offset": 150 * tf, "period": tf}
             try:

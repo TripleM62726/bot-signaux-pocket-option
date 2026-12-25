@@ -156,12 +156,25 @@ async def run(args) -> None:
         path = recorder.archive()
         if path:
             notifier.send_file(path, f"📦 Enregistrements pour le backtest ({reason}) : bougies + résultats des signaux")
+    from . import __version__
+    tg_problem = notifier.check()
+    if tg_problem:
+        print(f"⚠️ Telegram NE FONCTIONNE PAS : {tg_problem}\n   Les signaux s'afficheront seulement ici.", flush=True)
+    print("Chargement de l'historique de chaque paire...", flush=True)
+    for asset in args.assets:
+        try:
+            cs = await feed.candles(asset, tf, count=args.history)
+            print(f"  {asset} : {len(cs)} bougies", flush=True)
+        except SystemExit:
+            raise
+        except Exception as e:
+            print(f"  {asset} : pas de réponse ({e})", flush=True)
     if not book.loaded:
-        notifier.send("🤖 Robot démarré (compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
+        notifier.send(f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
                       "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
-    print(f"Robot démarré · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
+    print(f"Robot démarré · version {__version__} · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
           f"{settings.min_history} bougies) · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
-          f"Telegram {'actif' if notifier.enabled else 'non configuré (console)'}", flush=True)
+          f"Telegram {'en échec (console)' if tg_problem else 'actif'}", flush=True)
     try:
         while True:
             now = time.time()
@@ -171,12 +184,15 @@ async def run(args) -> None:
             risk.roll()
             if previous_day and risk.day != previous_day:
                 await asyncio.to_thread(export, f"journée du {previous_day}")
+            cycle_start, ok_count, tried = time.time(), 0, 0
             for asset in args.assets:
                 if time.time() < retry_at.get(asset, 0):
                     continue
+                tried += 1
                 try:
                     cs = await feed.candles(asset, tf, count=args.history)
                     failures[asset] = 0
+                    ok_count += 1
                 except SystemExit as e:
                     notifier.send(f"⛔ Robot arrêté : {e}")
                     raise
@@ -184,7 +200,7 @@ async def run(args) -> None:
                     failures[asset] = failures.get(asset, 0) + 1
                     if failures[asset] <= 3:
                         print(f"{asset} : lecture impossible ({e})", flush=True)
-                    if failures[asset] == 3:
+                    if failures[asset] >= 3 and ok_count > 0:
                         retry_at[asset] = time.time() + 600
                         print(f"{asset} : mis de côté 10 min après 3 échecs", flush=True)
                     continue
@@ -244,6 +260,17 @@ async def run(args) -> None:
                 mid = await asyncio.to_thread(notifier.send, make_text(time.time()), img)
                 asyncio.create_task(countdown(notifier, mid, make_text, timing))
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
+            if tried and ok_count == 0:
+                # Aucune paire ne répond : la connexion est sans doute morte, on la refait
+                retry_at.clear()
+                try:
+                    await feed.reconnect()
+                except SystemExit as e:
+                    notifier.send(f"⛔ Robot arrêté : {e}")
+                    raise
+            elif time.time() - cycle_start > 8:
+                print(f"(lecture des paires lente : {time.time() - cycle_start:.0f} s ; les derniers signaux "
+                      f"risquent d'arriver trop tard)", flush=True)
     finally:
         await feed.close()
 

@@ -138,6 +138,34 @@ async def countdown(notifier: Notifier, message_id: Optional[int], make_text, ti
             return
 
 
+def hour_add(hour: dict, asset: str, setups, r: int) -> None:
+    hour["n"] += 1
+    hour["w"] += r > 0
+    hour["l"] += r < 0
+    for key, name in [("assets", asset)] + [("setups", s) for s in setups]:
+        st = hour[key].setdefault(name, [0, 0])
+        st[0] += r > 0
+        st[1] += 1
+
+
+def hourly_report(hour: dict, risk: "DayRisk") -> str:
+    def best(book: dict, k: int = 3) -> str:
+        rows = sorted(book.items(), key=lambda kv: (-kv[1][0] / kv[1][1], -kv[1][1]))
+        rows = [f"{n.replace('_otc', '')} {w}/{t}" for n, (w, t) in rows if t >= 3][:k]
+        return ", ".join(rows) or "pas assez de trades"
+    n, w, l = hour["n"], hour["w"], hour["l"]
+    start = hour["key"][-2:]
+    return "\n".join([
+        f"📊 Bilan de {start} h à {(int(start) + 1) % 24} h (collecte, aucun signal envoyé)",
+        f"Signaux : {n} · Gagnés {w} · Perdus {l} · Égalités {n - w - l}",
+        f"Réussite : {f'{100 * w / n:.1f}'.replace('.', ',')} % (il faut plus de 54 % pour gagner avec un gain de 85 %)",
+        f"Meilleures paires : {best(hour['assets'])}",
+        f"Meilleurs setups : {best(hour['setups'])}",
+        f"Bilan du jour (mise virtuelle 1 %) : {risk.pnl_pct:+.1f} % ({risk.wins} G / {risk.losses} P)",
+        "Bougies des 15 paires enregistrées pour le backtest.",
+    ])
+
+
 ALERT_MARKER = ".alerte_envoyee"
 
 
@@ -214,6 +242,7 @@ async def run(args) -> None:
     failures: Dict[str, int] = {}
     retry_at: Dict[str, float] = {}
     stop_announced = False
+    hour = {"key": datetime.now().astimezone().strftime("%Y-%m-%d %H"), "n": 0, "w": 0, "l": 0, "assets": {}, "setups": {}}
     warned_history: Dict[str, int] = {}
     last_seen: Dict[str, int] = {}
     prealerts: Dict[str, tuple] = {}  # actif -> (direction, ts de la bougie, tâche d'envoi → id du message)
@@ -241,8 +270,11 @@ async def run(args) -> None:
         except Exception as e:
             print(f"  {asset} : pas de réponse ({e})", flush=True)
     if not book.loaded:
-        bg_send(notifier, f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
-                      "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
+        if args.hourly:
+            bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
+        else:
+            bg_send(notifier, f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
+                          "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
     print(f"Robot démarré · version {__version__} · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
           f"{settings.min_history} bougies) · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
           f"Telegram {'en échec (console)' if tg_problem else 'actif'}", flush=True)
@@ -303,13 +335,19 @@ async def run(args) -> None:
         while True:
             now = time.time()
             next_close = (int(now) // tf + 1) * tf
-            if args.prealert and next_close - now > args.prealert + 3 and not risk.stopped:
+            if args.prealert and not args.hourly and next_close - now > args.prealert + 3 and not risk.stopped:
                 await asyncio.sleep(next_close - args.prealert - time.time())
                 await prealert_scan(next_close)
             # Attendre la clôture de la bougie (+1 s pour recevoir le premier prix de la suivante)
             await asyncio.sleep(max(0.0, next_close + 1 - time.time()))
             previous_day = risk.day
             risk.roll()
+            if args.hourly:
+                hour_now = datetime.now().astimezone().strftime("%Y-%m-%d %H")
+                if hour_now != hour["key"]:
+                    if hour["n"]:
+                        bg_send(notifier, hourly_report(hour, risk))
+                    hour.update(key=hour_now, n=0, w=0, l=0, assets={}, setups={})
             if not risk.stopped:
                 stop_announced = False
             if previous_day and risk.day != previous_day:
@@ -366,6 +404,7 @@ async def run(args) -> None:
                         pending.remove(p)
                         label = "✅ Gagné" if r > 0 else "❌ Perdu" if r < 0 else "➖ Égalité"
                         results.append(f"{label} · {asset.replace('_otc', ' OTC')} {p.signal.direction}")
+                        hour_add(hour, asset, p.signal.setups, r)
                         if risk.stopped and not stop_announced:
                             stop_announced = True
                             stop_line = f"⛔ Stop journalier atteint ({risk.pnl_pct:+.1f} %). Plus de signaux aujourd'hui."
@@ -389,6 +428,10 @@ async def run(args) -> None:
                     print(f"{asset} : signal {sig.direction} détecté trop tard, ignoré (bougie signal de {hm(sig.ts)}, "
                           f"calculé à {hm(int(time.time()), True)}, limite {hm(timing.deadline, True)})", flush=True)
                     continue
+                if args.hourly:
+                    # Période de collecte : pas de message par signal, il compte seulement dans le bilan horaire
+                    pending.append(Pending(asset, sig, last.close, last.ts + tf))
+                    continue
                 scores = [book.score(asset, sid) for sid in sig.setups]
                 best = best_score(scores)
                 def img_job(cl=closed, sg=sig, a=asset, lv=level, b=best, tm=timing, ts=last.ts):
@@ -403,7 +446,7 @@ async def run(args) -> None:
                 keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
                                                      f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
-            if results:
+            if results and not args.hourly:
                 # Un seul message pour tous les résultats de la minute (moins d'envois vers Telegram)
                 bg_send(notifier, "\n".join(results + [f"Bilan du jour {risk.pnl_pct:+.1f} % ({risk.wins} G / {risk.losses} P)"]
                                              + ([stop_line] if stop_line else [])))
@@ -435,6 +478,8 @@ def main() -> None:
     ap.add_argument("--all-setups", action="store_true", help="Envoyer aussi les setups non gardés par le backtest (démo)")
     ap.add_argument("--stake", type=float, default=1.0, help="Mise conseillée en %% du capital")
     ap.add_argument("--payout", type=float, default=0.85)
+    ap.add_argument("--hourly", action="store_true",
+                    help="Période de collecte : aucun signal envoyé, un bilan sur Telegram chaque heure")
     ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital (0 = désactivé)")
     ap.add_argument("--real", action="store_true", help="Se connecter au compte réel (par défaut : démo)")
     ap.add_argument("--profile", choices=["rapide", "complet"], default=os.environ.get("PROFIL", "rapide"),

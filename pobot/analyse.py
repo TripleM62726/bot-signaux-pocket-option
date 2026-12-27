@@ -14,7 +14,7 @@ import os
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime
-from math import comb
+from math import comb, erfc
 from zoneinfo import ZoneInfo
 
 from . import __version__
@@ -34,7 +34,11 @@ CONTIGUOUS = 10  # bougies sans trou exigées avant le signal (le plus long patt
 
 def p_value(wins: int, n: int) -> float:
     """Probabilité d'obtenir au moins `wins` gains sur `n` au hasard (pile ou face)."""
-    return sum(comb(n, k) for k in range(wins, n + 1)) / 2 ** n if n else 1.0
+    if not n:
+        return 1.0
+    if n > 1000:  # loi normale avec correction de continuité : le calcul exact devient très lent
+        return 0.5 * erfc((wins - 0.5 - n / 2) / (n / 2) ** 0.5)
+    return sum(comb(n, k) for k in range(wins, n + 1)) / 2 ** n
 
 
 def table(title: str, groups: dict, keys=None) -> None:

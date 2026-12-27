@@ -78,7 +78,7 @@ jobs:
           # Pas de setup_stats.json dans le dépôt : tous les setups sont envoyés (le backtest
           # sur données Pocket Option n'a pas encore été fait).
           # timeout arrête proprement le robot avant la limite GitHub de 6 h ; code 124 = arrêt normal.
-          timeout --signal=INT 340m python -m pobot.live --timeframe 60 --daily-stop 0 --hourly --send-setups R6 R25 R10 --send-assets GBPUSD_otc AUDCAD_otc AUDCHF_otc EURJPY_otc GBPJPY_otc || [ $? -eq 124 ]
+          timeout --signal=INT 340m python -m pobot.live --timeframe 60 --daily-stop 0 --hourly --send-setups R6 R25 R10 --send-assets GBPUSD_otc AUDCAD_otc AUDCHF_otc EURJPY_otc GBPJPY_otc --pause-candles 0 || [ $? -eq 124 ]
 
       - name: Alerte Telegram si le robot s'est arrêté anormalement
         # failure() : plantage, session refusée, machine arrêtée... Pas lors d'une relance normale

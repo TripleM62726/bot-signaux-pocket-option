@@ -84,6 +84,11 @@ async def probe(url: str, ssid: str, headers: dict = HEADERS, label: str = "") -
                 try:
                     obj = json.loads(bytes(m).decode("utf-8"))
                     keys = sorted(obj.keys())[:8] if isinstance(obj, dict) else f"liste de {len(obj)}"
+                    if isinstance(obj, list) and len(obj) > 50 and os.environ.get("DIAG_ACTIFS"):
+                        # Liste des actifs (updateAssets) : paires OTC de devises, avec leurs champs bruts
+                        for a in obj:
+                            if isinstance(a, list) and len(a) > 3 and str(a[1]).endswith("_otc") and "currency" in str(a[3]):
+                                print("      ACTIF", json.dumps(a[:20], ensure_ascii=False)[:300])
                     if isinstance(obj, dict):
                         for k in ("candles", "history", "data"):
                             if isinstance(obj.get(k), list):

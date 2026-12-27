@@ -21,4 +21,5 @@ jobs:
         env:
           PO_SSID: ${{ secrets.PO_SSID }}
           PO_UID: ${{ secrets.PO_UID }}
+          DIAG_ACTIFS: "1"
         run: python -m pobot.diag

@@ -1,5 +1,6 @@
 """Détecteurs des setups décrits dans Ultimate_Guide.pdf (UG), Roodensly 3.pdf (R) et QUOTEX.pdf (Q).
 Opsyon_Bine_30.pdf est la version lisible de Roodensly : il a servi à préciser les setups R.
+S'y ajoutent deux stratégies demandées sans document : support-résistance (SR) et EMA 3/10 + stochastique (EMA).
 
 Chaque détecteur regarde les dernières bougies CLÔTURÉES (cs[-1] = bougie signal) et renvoie
 "CALL", "PUT" ou None. Le trade s'ouvre à la clôture de cs[-1] et expire 1 bougie plus tard.
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence
 
 from .candles import Candle, approx, engulfs_body, is_doji
-from .context import Context
+from .context import Context, ema
 
 CALL, PUT = "CALL", "PUT"
 Detector = Callable[[Sequence[Candle], Context], Optional[str]]
@@ -641,6 +642,94 @@ def q26(cs, ctx):
     return None
 
 
+# ---------------------------------------------------------------- Support-résistance (demande de Mike, 27/12/2026)
+# Seul le rebond avec mèche de rejet est nouveau. Déjà couverts : cassure = R1/R2, cassure puis retour = R7/R8
+# et R13/R14, fausse cassure = UG8/UG9, doji sur le niveau = R5/R6.
+SR_MIN_TOUCHES = 2  # le niveau doit avoir déjà été touché au moins 2 fois
+SR_LOOKBACK = 80
+
+
+def _touches_before(cs, level: float, tol: float, support: bool) -> int:
+    """Nombre de visites distinctes du niveau (bas pour un support, haut pour une résistance) avant la bougie signal."""
+    count, inside = 0, False
+    for c in cs[-SR_LOOKBACK - 1:-1]:
+        near = abs((c.low if support else c.high) - level) <= tol
+        if near and not inside:
+            count += 1
+        inside = near
+    return count
+
+
+def sr1(cs, ctx):
+    """Rebond sur un support déjà touché 2 fois : le prix vient d'au-dessus, la bougie touche le niveau,
+    laisse une mèche basse d'au moins la moitié du corps et clôture verte au-dessus."""
+    prev, c = cs[-2:]
+    lv = ctx.nearest_level(c.low)
+    if lv is None or not c.green or prev.close <= lv or c.close <= lv or c.open <= lv:
+        return None
+    if abs(c.low - lv) <= 2 * ctx.touch_tol and c.lower_wick >= LONG_WICK * c.body:
+        if _touches_before(cs, lv, 2 * ctx.touch_tol, True) >= SR_MIN_TOUCHES:
+            return CALL
+    return None
+
+
+def sr2(cs, ctx):
+    """Rejet d'une résistance déjà touchée 2 fois : miroir de SR1."""
+    prev, c = cs[-2:]
+    lv = ctx.nearest_level(c.high)
+    if lv is None or not c.red or prev.close >= lv or c.close >= lv or c.open >= lv:
+        return None
+    if abs(c.high - lv) <= 2 * ctx.touch_tol and c.upper_wick >= LONG_WICK * c.body:
+        if _touches_before(cs, lv, 2 * ctx.touch_tol, False) >= SR_MIN_TOUCHES:
+            return PUT
+    return None
+
+
+# ---------------------------------------------------------------- EMA 3 / EMA 10 + stochastique (même demande)
+STOCH_K, STOCH_SMOOTH, STOCH_D = 14, 3, 3
+STOCH_HIGH, STOCH_LOW = 80, 20
+
+
+def stochastic(cs: Sequence[Candle]):
+    """Stochastique lent (14, 3, 3) : (les 3 derniers %K, le dernier %D). None si l'historique est trop court."""
+    need = STOCH_K + STOCH_SMOOTH + STOCH_D - 1
+    if len(cs) < need:
+        return None
+    raw = []
+    for end in range(len(cs) - (STOCH_SMOOTH + STOCH_D - 1), len(cs)):
+        w = cs[end - STOCH_K + 1:end + 1]
+        hi, lo = max(c.high for c in w), min(c.low for c in w)
+        raw.append(50.0 if hi == lo else 100 * (cs[end].close - lo) / (hi - lo))
+    k = [sum(raw[i:i + STOCH_SMOOTH]) / STOCH_SMOOTH for i in range(len(raw) - STOCH_SMOOTH + 1)]
+    return k, sum(k[-STOCH_D:]) / STOCH_D
+
+
+def _ema_cross(cs) -> int:
+    """+1 si l'EMA 3 vient de passer au-dessus de l'EMA 10 sur la dernière bougie, -1 en dessous, 0 sinon."""
+    if len(cs) < 30:
+        return 0
+    closes = [c.close for c in cs[-80:]]
+    fast, slow = ema(closes, 3), ema(closes, 10)
+    before, now = fast[-2] - slow[-2], fast[-1] - slow[-1]
+    return 1 if before <= 0 < now else -1 if before >= 0 > now else 0
+
+
+def ema_buy(cs, ctx):
+    """L'EMA 3 croise l'EMA 10 vers le haut ; stochastique qui monte, %K au-dessus de %D et sous 80."""
+    if _ema_cross(cs) != 1:
+        return None
+    k, d = stochastic(cs)
+    return CALL if k[-1] > k[-2] and k[-1] > d and k[-1] < STOCH_HIGH else None
+
+
+def ema_sell(cs, ctx):
+    """L'EMA 3 croise l'EMA 10 vers le bas ; stochastique qui baisse, %K sous %D et au-dessus de 20."""
+    if _ema_cross(cs) != -1:
+        return None
+    k, d = stochastic(cs)
+    return PUT if k[-1] < k[-2] and k[-1] < d and k[-1] > STOCH_LOW else None
+
+
 SETUPS: List[Setup] = [
     Setup("UG1", "Ultimate Guide", "Ligne entre 2 vertes cassée vers le bas", ug1, 1),
     Setup("UG2", "Ultimate Guide", "Ligne entre 2 rouges cassée vers le haut", ug2, 1),
@@ -703,6 +792,11 @@ SETUPS: List[Setup] = [
     Setup("Q23", "QUOTEX", "Tendance baissière, 3-5 rouges puis petite verte", q23, 4),
     Setup("Q25", "QUOTEX", "Doji ou petite rouge, rouge, grande verte", q25, 3, allow_doji=True),
     Setup("Q26", "QUOTEX", "3 vertes qui rétrécissent puis 2 petites rouges", q26, 5, allow_doji=True),
+    Setup("SR1", "Support-résistance", "Rebond sur un support déjà testé", sr1, 1, allow_hammer=True),
+    Setup("SR2", "Support-résistance", "Rejet d'une résistance déjà testée", sr2, 1, allow_hammer=True),
+    # allow_doji : la règle « pas de doji » vient des PDF, pas de cette stratégie
+    Setup("EMA_BUY", "EMA 3/10 + stochastique", "EMA 3 passe au-dessus de l'EMA 10", ema_buy, 1, allow_doji=True),
+    Setup("EMA_SELL", "EMA 3/10 + stochastique", "EMA 3 passe sous l'EMA 10", ema_sell, 1, allow_doji=True),
 ]
 
 SETUPS_BY_ID: Dict[str, Setup] = {s.id: s for s in SETUPS}

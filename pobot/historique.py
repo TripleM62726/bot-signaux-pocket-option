@@ -57,6 +57,43 @@ async def probe(client, asset: str) -> None:
         await asyncio.sleep(1)
 
 
+async def download(client, asset: str, start: int, end: int) -> dict:
+    """Toutes les bougies clôturées de `start` à `end`, page par page en remontant le temps."""
+    got, cur, empty, fails = {}, end, 0, 0
+    while cur > start and empty < 10 and fails < 5:
+        rows, data = await page(client, asset, cur, 9000)
+        await asyncio.sleep(0.2)
+        if data is None:
+            fails += 1
+            await asyncio.sleep(3 * fails)
+            continue
+        fails = 0
+        new = {k: v for k, v in rows.items() if k not in got and k <= cur}
+        if new:
+            got.update(new)
+            cur, empty = min(new), 0
+        else:
+            cur, empty = cur - 9000, empty + 1
+    return {k: v for k, v in got.items() if start <= k < end}
+
+
+async def download_all(client, assets, days: int, out: str) -> None:
+    os.makedirs(out, exist_ok=True)
+    end = int(time.time() // TF * TF) - TF
+    start = end - days * 86400
+    slots = asyncio.Semaphore(3)  # trois paires à la fois, une demande en cours par paire
+
+    async def one(asset: str) -> None:
+        async with slots:
+            t0 = time.time()
+            got = await download(client, asset, start, end)
+            save_csv(os.path.join(out, f"{asset}_60s.csv"), [Candle(*got[k]) for k in sorted(got)])
+            span = f"{utc(min(got))} -> {utc(max(got))} UTC" if got else "-"
+            print(f"{asset} : {len(got)}/{days * 1440} bougies, {span}, {time.time() - t0:.0f} s")
+
+    await asyncio.gather(*(one(a) for a in assets))
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sonde", action="store_true")
@@ -70,6 +107,8 @@ async def main() -> None:
         await feed.candles(args.assets[0], TF, count=50)  # apprend le décalage horaire du serveur
         if args.sonde:
             await probe(feed.client, args.assets[0])
+        else:
+            await download_all(feed.client, args.assets, args.jours, args.out)
     finally:
         await feed.close()
 

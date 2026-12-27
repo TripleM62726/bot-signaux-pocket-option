@@ -1,0 +1,34 @@
+name: Expirations OTC
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["pobot/analyse_expirations.py", ".github/workflows/expirations.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Récupérer l'historique
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          get() {
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+              --jq "[.artifacts[] | select(.name|startswith(\"$1\")) | select(.expired|not)] | sort_by(.created_at) | last | .id")
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$2.zip"
+            mkdir -p "$2"; unzip -oq "$2.zip" -d "$2"
+          }
+          get historique-otc historique
+      - name: Backtest
+        run: python -m pobot.analyse_expirations historique

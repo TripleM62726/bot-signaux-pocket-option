@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import itertools
 import json
 import os
-import random
 import time
 from datetime import datetime, timezone
 
@@ -20,14 +20,16 @@ from .feed import PocketOptionFeed
 from .live import DEFAULT_ASSETS
 
 TF = 60
+INDEX = itertools.count(int(time.time() * 100))
 utc = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%d/%m/%Y %H:%M")
 
 
 async def page(client, asset: str, end: float, offset: int):
     """Une page de bougies finissant vers `end` (UTC). Renvoie ({ts: ligne}, données brutes) ; ({}, None) sans réponse."""
     await client.ensure()
-    index = int(time.time() * 100) + random.randint(0, 99)
-    fut = client._wait_for(lambda ev, d: isinstance(d, dict) and str(d.get("index", "")) == str(index))
+    index = next(INDEX)  # unique : deux demandes simultanées ne doivent jamais partager une réponse
+    fut = client._wait_for(lambda ev, d: isinstance(d, dict) and str(d.get("index", "")) == str(index)
+                           and str(d.get("asset", asset)) == asset)
     payload = {"asset": asset, "index": index, "time": int(end) + client.offset_s, "offset": offset, "period": TF}
     try:
         await client._send('42["loadHistoryPeriod",' + json.dumps(payload) + "]")
@@ -59,7 +61,7 @@ async def probe(client, asset: str) -> None:
 
 async def download(client, asset: str, start: int, end: int) -> dict:
     """Toutes les bougies clôturées de `start` à `end`, page par page en remontant le temps."""
-    got, cur, empty, fails = {}, end, 0, 0
+    got, cur, empty, fails, retry = {}, end, 0, 0, 0
     while cur > start and empty < 10 and fails < 5:
         rows, data = await page(client, asset, cur, 9000)
         await asyncio.sleep(0.2)
@@ -69,6 +71,11 @@ async def download(client, asset: str, start: int, end: int) -> dict:
             continue
         fails = 0
         new = {k: v for k, v in rows.items() if k not in got and k <= cur}
+        if not new and retry < 3:  # page vide : on redemande avant de conclure à un trou
+            retry += 1
+            await asyncio.sleep(2)
+            continue
+        retry = 0
         if new:
             got.update(new)
             cur, empty = min(new), 0
@@ -88,6 +95,12 @@ async def download_all(client, assets, days: int, out: str) -> None:
             t0 = time.time()
             got = await download(client, asset, start, end)
             save_csv(os.path.join(out, f"{asset}_60s.csv"), [Candle(*got[k]) for k in sorted(got)])
+            ks = sorted(got)
+            for x, y in zip(ks, ks[1:]):
+                if y - x > 60:
+                    print(f"  trou {asset} : {utc(x)} -> {utc(y)} UTC ({(y - x) // 60 - 1} min)")
+                if abs(got[y][1] / got[x][4] - 1) > 0.01:
+                    print(f"  saut de prix suspect {asset} : {utc(y)} UTC")
             span = f"{utc(min(got))} -> {utc(max(got))} UTC" if got else "-"
             print(f"{asset} : {len(got)}/{days * 1440} bougies, {span}, {time.time() - t0:.0f} s")
 

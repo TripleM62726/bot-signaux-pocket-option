@@ -35,3 +35,16 @@ jobs:
           path: historique/
           if-no-files-found: ignore
           retention-days: 90
+      - name: Récupérer les enregistrements du robot (concordance)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          get() {
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+              --jq "[.artifacts[] | select(.name|startswith(\"$1\")) | select(.expired|not)] | sort_by(.created_at) | last | .id")
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$2.zip"
+            mkdir -p "$2"; unzip -oq "$2.zip" -d "$2"
+          }
+          get enregistrements- enregistrements
+      - name: Backtest
+        run: python -m pobot.analyse_mois historique enregistrements

@@ -63,7 +63,8 @@ jobs:
           rm -rf _prev
 
       # Stop journalier désactivé pendant la collecte (demande de Mike, 25/12/2026) : remettre --daily-stop 10 ensuite.
-      # --hourly : collecte, aucun signal envoyé, bilan Telegram chaque heure (demande de Mike, 26/12) ; l'enlever pour revoir les signaux
+      # --hourly : collecte, aucun signal envoyé, bilan Telegram chaque heure (demande de Mike, 26/12) ; l'enlever pour revoir les signaux.
+      # --send-setups/--send-assets : signaux de test envoyés quand même (sélection du 27/12, 2e analyse OTC, non validée)
       - name: Lancer le robot (environ 5 h 40)
         env:
           PO_SSID: ${{ secrets.PO_SSID }}
@@ -77,7 +78,7 @@ jobs:
           # Pas de setup_stats.json dans le dépôt : tous les setups sont envoyés (le backtest
           # sur données Pocket Option n'a pas encore été fait).
           # timeout arrête proprement le robot avant la limite GitHub de 6 h ; code 124 = arrêt normal.
-          timeout --signal=INT 340m python -m pobot.live --timeframe 60 --daily-stop 0 --hourly || [ $? -eq 124 ]
+          timeout --signal=INT 340m python -m pobot.live --timeframe 60 --daily-stop 0 --hourly --send-setups R6 R25 R10 --send-assets GBPUSD_otc AUDCAD_otc AUDCHF_otc EURJPY_otc GBPJPY_otc || [ $? -eq 124 ]
 
       - name: Alerte Telegram si le robot s'est arrêté anormalement
         # failure() : plantage, session refusée, machine arrêtée... Pas lors d'une relance normale

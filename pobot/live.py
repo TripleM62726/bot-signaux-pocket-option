@@ -242,6 +242,14 @@ async def run(args) -> None:
     failures: Dict[str, int] = {}
     retry_at: Dict[str, float] = {}
     stop_announced = False
+    sent_ids: set = set()
+
+    def selected(asset: str, sig) -> bool:
+        """Mode collecte : seuls les signaux des setups ET paires choisis partent sur Telegram."""
+        if not args.hourly:
+            return True
+        return bool(args.send_setups) and asset in (args.send_assets or args.assets) \
+            and any(sid in args.send_setups for sid in sig.setups)
     hour = {"key": datetime.now().astimezone().strftime("%Y-%m-%d %H"), "n": 0, "w": 0, "l": 0, "assets": {}, "setups": {}}
     warned_history: Dict[str, int] = {}
     last_seen: Dict[str, int] = {}
@@ -271,7 +279,13 @@ async def run(args) -> None:
             print(f"  {asset} : pas de réponse ({e})", flush=True)
     if not book.loaded:
         if args.hourly:
-            bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
+            if args.send_setups:
+                bg_send(notifier, f"🤖 Robot démarré (version {__version__}, test sur démo) : signaux envoyés seulement pour "
+                                  f"les setups {', '.join(args.send_setups)} sur "
+                                  f"{', '.join(x.replace('_otc', '') for x in (args.send_assets or args.assets))}. "
+                                  f"Bilan de tous les signaux chaque heure. ⚠️ Rien n'est encore validé : reste sur le démo.")
+            else:
+                bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
         else:
             bg_send(notifier, f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
                           "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
@@ -294,7 +308,7 @@ async def run(args) -> None:
                 continue
             enabled = None if args.all_setups else book.enabled(asset)
             sig = scan(upto, settings, enabled, ctx=build_context(upto, settings))
-            if not sig:
+            if not sig or not selected(asset, sig):
                 continue
             task = keep(asyncio.create_task(asyncio.to_thread(
                 notifier.send, prealert_text(asset, sig.direction, close_ts))))
@@ -335,7 +349,7 @@ async def run(args) -> None:
         while True:
             now = time.time()
             next_close = (int(now) // tf + 1) * tf
-            if args.prealert and not args.hourly and next_close - now > args.prealert + 3 and not risk.stopped:
+            if args.prealert and (not args.hourly or args.send_setups) and next_close - now > args.prealert + 3 and not risk.stopped:
                 await asyncio.sleep(next_close - args.prealert - time.time())
                 await prealert_scan(next_close)
             # Attendre la clôture de la bougie (+1 s pour recevoir le premier prix de la suivante)
@@ -403,7 +417,8 @@ async def run(args) -> None:
                             pass
                         pending.remove(p)
                         label = "✅ Gagné" if r > 0 else "❌ Perdu" if r < 0 else "➖ Égalité"
-                        results.append(f"{label} · {asset.replace('_otc', ' OTC')} {p.signal.direction}")
+                        if not args.hourly or (asset, p.signal.ts) in sent_ids:
+                            results.append(f"{label} · {asset.replace('_otc', ' OTC')} {p.signal.direction}")
                         hour_add(hour, asset, p.signal.setups, r)
                         if risk.stopped and not stop_announced:
                             stop_announced = True
@@ -428,7 +443,7 @@ async def run(args) -> None:
                     print(f"{asset} : signal {sig.direction} détecté trop tard, ignoré (bougie signal de {hm(sig.ts)}, "
                           f"calculé à {hm(int(time.time()), True)}, limite {hm(timing.deadline, True)})", flush=True)
                     continue
-                if args.hourly:
+                if args.hourly and not selected(asset, sig):
                     # Période de collecte : pas de message par signal, il compte seulement dans le bilan horaire
                     pending.append(Pending(asset, sig, last.close, last.ts + tf))
                     continue
@@ -446,7 +461,8 @@ async def run(args) -> None:
                 keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
                                                      f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
-            if results and not args.hourly:
+                sent_ids.add((asset, sig.ts))
+            if results and (not args.hourly or args.send_setups):
                 # Un seul message pour tous les résultats de la minute (moins d'envois vers Telegram)
                 bg_send(notifier, "\n".join(results + [f"Bilan du jour {risk.pnl_pct:+.1f} % ({risk.wins} G / {risk.losses} P)"]
                                              + ([stop_line] if stop_line else [])))
@@ -480,6 +496,10 @@ def main() -> None:
     ap.add_argument("--payout", type=float, default=0.85)
     ap.add_argument("--hourly", action="store_true",
                     help="Période de collecte : aucun signal envoyé, un bilan sur Telegram chaque heure")
+    ap.add_argument("--send-setups", nargs="*", default=[],
+                    help="Avec --hourly : setups dont les signaux partent quand même sur Telegram")
+    ap.add_argument("--send-assets", nargs="*", default=[],
+                    help="Avec --send-setups : paires concernées (toutes si vide)")
     ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital (0 = désactivé)")
     ap.add_argument("--real", action="store_true", help="Se connecter au compte réel (par défaut : démo)")
     ap.add_argument("--profile", choices=["rapide", "complet"], default=os.environ.get("PROFIL", "rapide"),

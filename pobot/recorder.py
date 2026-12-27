@@ -84,6 +84,25 @@ class Recorder:
                         datetime.fromtimestamp(candle_ts, timezone.utc).strftime("%Y-%m-%d %H:%M"),
                         "oui" if confirmed else "non"])
 
+    def add_state(self, on: bool) -> None:
+        """Boutons Start / Stop de Telegram : gardé pour que l'état survive aux relances (fusionné comme les journaux)."""
+        path = os.path.join(self.folder, "journal_envoi.csv")
+        header = not os.path.exists(path)
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if header:
+                w.writerow(["date_utc", "envoi"])
+            w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), "start" if on else "stop"])
+
+    def last_state(self, default: bool = True) -> bool:
+        path = os.path.join(self.folder, "journal_envoi.csv")
+        try:
+            with open(path, newline="", encoding="utf-8") as f:
+                rows = [r for r in csv.reader(f) if len(r) == 2 and r[1] in ("start", "stop")]
+        except OSError:
+            return default
+        return sorted(rows, key=lambda r: r[0])[-1][1] == "start" if rows else default
+
     def archive(self, path: Optional[str] = None) -> Optional[str]:
         """Crée une archive .zip du dossier d'enregistrements. None s'il est vide."""
         files = [n for n in sorted(os.listdir(self.folder)) if n.endswith(".csv")]

@@ -244,6 +244,37 @@ async def run(args) -> None:
     stop_announced = False
     sent_ids: set = set()
     pause = {"until": 0.0}
+    control = {"on": True}
+
+    async def commands() -> None:
+        """Boutons Start / Stop dans Telegram (seulement depuis TA discussion) : n'agissent que sur l'envoi des
+        signaux de test. La collecte des bougies et l'enregistrement de tous les signaux continuent toujours."""
+        last = await asyncio.to_thread(notifier.get_updates, -1, 0)  # ignorer les appuis faits pendant une relance
+        offset = last[-1]["update_id"] + 1 if last else None
+        while True:
+            for up in await asyncio.to_thread(notifier.get_updates, offset):
+                offset = up["update_id"] + 1
+                msg = up.get("message") or {}
+                if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id):
+                    continue
+                text = (msg.get("text") or "").lower()
+                if "start" in text or "reprendre" in text:
+                    on = True
+                elif "stop" in text or "pause" in text:
+                    on = False
+                else:
+                    continue
+                control["on"] = on
+                try:
+                    recorder.add_state(on)
+                except OSError:
+                    pass
+                print(f"Bouton {'Start' if on else 'Stop'} : envoi des signaux {'activé' if on else 'coupé'}", flush=True)
+                await asyncio.to_thread(notifier.send_keyboard,
+                                        "▶️ Signaux activés : tu recevras les prochains signaux de test." if on else
+                                        "⏸ Signaux coupés. Le bilan de chaque heure continue, et toutes les données "
+                                        "sont toujours enregistrées. Appuie sur Start pour reprendre.")
+
 
     def rank(asset: str, sig) -> tuple:
         """Classement des signaux de test : d'abord le meilleur setup (ordre de --send-setups, du meilleur
@@ -256,7 +287,7 @@ async def run(args) -> None:
         """Mode collecte : seuls les signaux des setups ET paires choisis partent sur Telegram."""
         if not args.hourly:
             return True
-        return bool(args.send_setups) and asset in (args.send_assets or args.assets) \
+        return bool(args.send_setups) and control["on"] and asset in (args.send_assets or args.assets) \
             and any(sid in args.send_setups for sid in sig.setups)
     hour = {"key": datetime.now().astimezone().strftime("%Y-%m-%d %H"), "n": 0, "w": 0, "l": 0, "assets": {}, "setups": {}}
     warned_history: Dict[str, int] = {}
@@ -265,6 +296,9 @@ async def run(args) -> None:
     pending: List[Pending] = []
     os.makedirs("signals", exist_ok=True)
     recorder = Recorder(args.record_dir, tf)
+    control["on"] = recorder.last_state(default=True)
+    if args.hourly and args.send_setups:
+        keep(asyncio.create_task(commands()))
 
     def export(reason: str) -> None:
         if args.no_export:
@@ -288,10 +322,11 @@ async def run(args) -> None:
     if not book.loaded:
         if args.hourly:
             if args.send_setups:
-                bg_send(notifier, f"🤖 Robot démarré (version {__version__}, test sur démo) : signaux envoyés seulement pour "
+                asyncio.get_running_loop().run_in_executor(None, notifier.send_keyboard, f"🤖 Robot démarré (version {__version__}, test sur démo) : signaux envoyés seulement pour "
                                   f"les setups {', '.join(args.send_setups)} sur "
                                   f"{', '.join(x.replace('_otc', '') for x in (args.send_assets or args.assets))}. "
-                                  f"Bilan de tous les signaux chaque heure. ⚠️ Rien n'est encore validé : reste sur le démo.")
+                                  f"Bilan de tous les signaux chaque heure. ⚠️ Rien n'est encore validé : reste sur le démo.\n"
+                                  f"Envoi des signaux : {'ACTIVÉ (⏸ Stop pour couper)' if control['on'] else 'COUPÉ (▶️ Start pour lancer)'}")
             else:
                 bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
         else:

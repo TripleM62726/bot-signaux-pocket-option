@@ -116,7 +116,8 @@ désactiver). Envoie ce fichier dans le projet pour faire le backtest sur les vr
 ## Setups codés
 
 `pobot/patterns.py` contient un détecteur par setup, avec sa description. UG = Ultimate Guide,
-R = Roodensly, Q = QUOTEX, SEQ_BULL/SEQ_BEAR = séquences de couleurs. Non codés : Sureshot 10
+R = Roodensly, Q = QUOTEX, SR = rebond sur support ou résistance déjà testé, EMA_BUY/EMA_SELL =
+croisement EMA 3 / EMA 10 filtré par le stochastique (14, 3, 3 ; seuils 80/20), SEQ_BULL/SEQ_BEAR = séquences de couleurs. Non codés : Sureshot 10
 (« remplir la mèche », trop subjectif), QUOTEX 11 (bougies de 30 s) et QUOTEX 24 (marché réel). QUOTEX 14,
 20 et 21 sont déjà couverts par UG1, R20 et R19 ; Q15 couvre aussi QUOTEX 13. Les interprétations des
 passages ambigus sont notées dans le code. Aucun setup QUOTEX n'est encore validé par un backtest, et

@@ -422,7 +422,7 @@ async def run(args) -> None:
                     keep(asyncio.create_task(close_prealert(asset, pre, confirmed)))
                 if not sig:
                     continue
-                level = ctx.nearest_level(last.close) if any(s in ("R1", "R2", "R5", "R6", "R7", "R8", "R13", "R14", "UG8", "UG9") for s in sig.setups) else None
+                level = ctx.nearest_level(last.close) if any(s in ("R1", "R2", "R5", "R6", "R7", "R8", "R13", "R14", "UG8", "UG9", "SR1", "SR2") for s in sig.setups) else None
                 timing = Timing.of(sig, tf, args.entry_window)
                 if time.time() >= timing.deadline:
                     print(f"{asset} : signal {sig.direction} détecté trop tard, ignoré (bougie signal de {hm(sig.ts)}, "

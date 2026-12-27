@@ -256,3 +256,35 @@ def test_long_wick_setups_accept_hammer():
     from pobot.engine import pattern_ok
     cs = seq((1, 2), (2, 3), (3, 4)) + [C(4, 3.7, lo=2.9)]
     assert pattern_ok(cs, SETUPS_BY_ID["Q9"]) and not pattern_ok(cs, SETUPS_BY_ID["Q16"])
+
+
+def test_support_resistance_bounce():
+    ctx = Context(atr=1.0, trend_small=0, trend_big=0, levels=[10.0], touch_tol=0.15)
+    hist = [C(12, 11, lo=10.1), C(11, 13), C(13, 11, lo=10.05), C(11, 12), C(12, 11)]
+    bounce = C(11, 11.6, lo=10.1)
+    assert det("SR1", hist + [bounce], ctx) == "CALL"
+    assert det("SR1", hist[2:] + [bounce], ctx) is None  # niveau touché une seule fois
+    assert det("SR1", hist + [C(11, 11.6, lo=10.9)], ctx) is None  # pas de contact
+    mirror = [Candle(c.ts, 20 - c.open, 20 - c.low, 20 - c.high, 20 - c.close) for c in hist + [bounce]]
+    assert det("SR2", mirror, ctx) == "PUT"
+
+
+def test_stochastic_values():
+    from pobot.patterns import stochastic
+    cs = [Candle(i * 60, i, i + 1, i, i + 1) for i in range(30)]  # clôture toujours au plus haut
+    k, d = stochastic(cs)
+    assert k == [100.0] * 3 and d == 100.0
+    assert stochastic(cs[:10]) is None
+
+
+def test_ema_cross_with_stochastic(monkeypatch):
+    from pobot.patterns import _ema_cross
+    down = [(100 - i * 0.2, 99.8 - i * 0.2) for i in range(40)]
+    cs = seq(*down, (92, 92.3), (92.3, 92.6), (92.6, 92.9), (92.9, 93.2))
+    n = next(i for i in range(41, len(cs) + 1) if _ema_cross(cs[:i]) == 1)
+    assert det("EMA_BUY", cs[:n]) == "CALL"
+    up = [Candle(c.ts, 200 - c.open, 200 - c.low, 200 - c.high, 200 - c.close) for c in cs[:n]]
+    assert det("EMA_SELL", up) == "PUT"
+    assert det("EMA_BUY", cs[:n - 1]) is None
+    monkeypatch.setattr("pobot.patterns.stochastic", lambda c: ([70, 80, 90], 80))  # déjà en surachat
+    assert det("EMA_BUY", cs[:n]) is None

@@ -26,6 +26,9 @@ from .patterns import SETUPS
 
 TZ = ZoneInfo("America/Port-au-Prince")
 BE = 1 / 1.85  # seuil d'équilibre avec un payout de 85 %
+# Fin de la première analyse : les pistes repérées avant se jugent sur les bougies d'après.
+CUTOFF = datetime(2026, 12, 25, 15, 15, tzinfo=TZ).timestamp()
+SLOTS = ((0, "00h-05h"), (6, "06h-11h"), (12, "12h-17h"), (18, "18h-23h"))
 CONTIGUOUS = 10  # bougies sans trou exigées avant le signal (le plus long pattern en compte 8)
 
 
@@ -45,8 +48,10 @@ def table(title: str, groups: dict, keys=None) -> None:
 
 def main(folder: str) -> None:
     settings = Settings.profile("rapide")
-    sig = {k: defaultdict(Stats) for k in ("total", "paire", "heure", "paire_heure", "moitie", "sens", "nb_setups")}
-    st = {k: defaultdict(Stats) for k in ("total", "setup", "setup_heure", "setup_paire", "setup_moitie")}
+    sig = {k: defaultdict(Stats) for k in ("total", "paire", "heure", "moitie", "sens", "nb_setups",
+                                           "heure_jour", "tranche", "tranche_jour", "periode", "paire_periode")}
+    st = {k: defaultdict(Stats) for k in ("total", "setup", "setup_paire", "setup_periode",
+                                          "setup_tranche")}
     data = {asset_name(p): load_csv(p) for p in sorted(glob.glob(os.path.join(folder, "*_60s.csv")))}
     if not data:
         raise SystemExit("Aucune bougie trouvée")
@@ -81,10 +86,13 @@ def main(folder: str) -> None:
     conflicts = 0
     for ts, a, hour, hits, entry, exit_ in rows:
         half = "1re moitié" if ts < middle else "2e moitié"
+        period = "avant" if ts < CUTOFF else "après"
+        day, hh = hour.split()
+        slot = [n for h, n in SLOTS if int(hh[:2]) >= h][-1]
         for sid, d in hits:
             r = outcome(d, entry, exit_)
-            for k, key in (("total", "tous"), ("setup", sid), ("setup_heure", f"{sid}|{hour}"),
-                           ("setup_paire", f"{sid}|{a}"), ("setup_moitie", f"{sid}|{half}")):
+            for k, key in (("total", "tous"), ("setup", sid), ("setup_paire", f"{sid}|{a}"),
+                           ("setup_periode", f"{sid}|{period}"), ("setup_tranche", f"{sid}|{slot}")):
                 st[k][key].add(r)
         dirs = {d for _, d in hits}
         if len(dirs) > 1:
@@ -92,28 +100,35 @@ def main(folder: str) -> None:
             continue
         d = dirs.pop()
         r = outcome(d, entry, exit_)
-        for k, key in (("total", "tous"), ("paire", a), ("heure", hour), ("paire_heure", f"{a}|{hour}"),
-                       ("moitie", half), ("sens", d), ("nb_setups", min(len(hits), 4))):
+        for k, key in (("total", "tous"), ("paire", a), ("heure", hour),
+                       ("moitie", half), ("sens", d), ("nb_setups", min(len(hits), 4)),
+                       ("heure_jour", hh), ("tranche", slot), ("tranche_jour", f"{slot}|{day}"),
+                       ("periode", period), ("paire_periode", f"{a}|{period}")):
             sig[k][key].add(r)
     print(f"\nBougies évaluées : {sum(evaluated.values())} | bloquées : {dict(blocked)} | contradictions : {conflicts}")
     print("Évaluées par heure :", dict(sorted(evaluated.items())), "| moitié à", fmt(middle))
-    for k, t in (("total", "Signaux du robot"), ("heure", "Signaux par heure"), ("paire", "Signaux par paire"),
+    for k, t in (("total", "Signaux du robot"), ("periode", "Signaux avant / après la 1re analyse"),
+                 ("tranche", "Signaux par tranche horaire"), ("tranche_jour", "Signaux par tranche et jour"),
+                 ("heure_jour", "Signaux par heure de la journée"), ("heure", "Signaux par date et heure"), ("paire", "Signaux par paire"),
                  ("moitie", "Signaux par moitié"), ("sens", "Signaux par sens"),
-                 ("nb_setups", "Signaux par nombre de setups d'accord"), ("paire_heure", "Signaux par paire et heure")):
+                 ("nb_setups", "Signaux par nombre de setups d'accord"),
+                 ("paire_periode", "Signaux par paire, avant / après la 1re analyse")):
         table(t, sig[k])
     table("Déclenchements de setups (tous)", st["total"])
     table("Par setup", st["setup"], [s.id for s in SETUPS])
-    table("Par setup et moitié", st["setup_moitie"])
-    big = [k for k in sorted(st["setup_heure"]) if st["setup_heure"][k].n >= 15]
-    table("Par setup et heure (15 trades et plus)", st["setup_heure"], big)
-    big = [k for k in sorted(st["setup_paire"]) if st["setup_paire"][k].n >= 15]
-    table("Par setup et paire (15 trades et plus)", st["setup_paire"], big)
+    table("Par setup, avant / après la 1re analyse", st["setup_periode"])
+    big = [k for k in sorted(st["setup_tranche"]) if st["setup_tranche"][k].n >= 100]
+    table("Par setup et tranche horaire (100 trades et plus)", st["setup_tranche"], big)
+    big = [k for k in sorted(st["setup_paire"]) if st["setup_paire"][k].n >= 100]
+    table("Par setup et paire (100 trades et plus)", st["setup_paire"], big)
+    pairs = {p for p in data if data[p][0].ts < CUTOFF - 300 * 60}
+    print("\nPaires suivies depuis la 1re analyse :", ", ".join(sorted(pairs)))
     never = [s.id for s in SETUPS if s.id not in st["setup"]]
     print("\nJamais déclenchés :", ", ".join(never) or "aucun")
     # Combien de setups dépasseraient le seuil par pur hasard ?
-    exp = sum(p_value(int(s.n * BE) + 1, s.n) for s in st["setup"].values() if s.n >= 20)
-    seen = sum(s.winrate() > BE for s in st["setup"].values() if s.n >= 20)
-    print(f"Setups avec 20 trades et plus : {sum(s.n >= 20 for s in st['setup'].values())} ; "
+    exp = sum(p_value(int(s.n * BE) + 1, s.n) for s in st["setup"].values() if s.n >= 200)
+    seen = sum(s.winrate() > BE for s in st["setup"].values() if s.n >= 200)
+    print(f"Setups avec 200 trades et plus : {sum(s.n >= 200 for s in st['setup'].values())} ; "
           f"au-dessus de {BE:.1%} : {seen} ; attendus par hasard : {exp:.1f}")
     path = os.path.join(folder, "journal_signaux.csv")
     if os.path.exists(path):

@@ -243,6 +243,14 @@ async def run(args) -> None:
     retry_at: Dict[str, float] = {}
     stop_announced = False
     sent_ids: set = set()
+    pause = {"until": 0.0}
+
+    def rank(asset: str, sig) -> tuple:
+        """Classement des signaux de test : d'abord le meilleur setup (ordre de --send-setups, du meilleur
+        au moins bon d'après l'analyse), puis la meilleure paire (ordre de --send-assets), puis le plus de setups."""
+        setup_rank = min((args.send_setups.index(s) for s in sig.setups if s in args.send_setups), default=99)
+        order = args.send_assets or args.assets
+        return (setup_rank, order.index(asset) if asset in order else 99, -len(sig.setups))
 
     def selected(asset: str, sig) -> bool:
         """Mode collecte : seuls les signaux des setups ET paires choisis partent sur Telegram."""
@@ -308,7 +316,7 @@ async def run(args) -> None:
                 continue
             enabled = None if args.all_setups else book.enabled(asset)
             sig = scan(upto, settings, enabled, ctx=build_context(upto, settings))
-            if not sig or not selected(asset, sig):
+            if not sig or not selected(asset, sig) or (args.hourly and close_ts < pause["until"]):
                 continue
             task = keep(asyncio.create_task(asyncio.to_thread(
                 notifier.send, prealert_text(asset, sig.direction, close_ts))))
@@ -369,7 +377,7 @@ async def run(args) -> None:
             cycle_start, ok_count, tried = time.time(), 0, 0
             # Les paires pré-alertées d'abord : leur confirmation part le plus vite possible
             order = [a for a in args.assets if a in prealerts] + [a for a in args.assets if a not in prealerts]
-            results, stop_line = [], ""
+            results, stop_line, candidates = [], "", []
             cycles = health.get("cycles", 0) + 1
             health["cycles"] = cycles
             for asset in order:
@@ -458,10 +466,27 @@ async def run(args) -> None:
                 def make_text(now, a=asset, sg=sig, sc=scores, tm=timing):
                     return caption(a, sg, tf, risk, sc, tm, now)
 
+                pending.append(Pending(asset, sig, last.close, last.ts + tf))
+                if args.hourly:
+                    # Mode test : on garde le candidat, le meilleur de la minute part après la lecture des paires
+                    candidates.append((rank(asset, sig), asset, sig, make_text, img_job, timing))
+                    continue
                 keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
                                                      f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
-                pending.append(Pending(asset, sig, last.close, last.ts + tf))
                 sent_ids.add((asset, sig.ts))
+            if candidates:
+                candidates.sort(key=lambda c: c[0])
+                _, asset, sig, make_text, img_job, timing = candidates[0]
+                if time.time() < pause["until"]:
+                    print(f"{len(candidates)} signal(s) non envoyé(s) : pause après le signal précédent", flush=True)
+                elif time.time() < timing.deadline:
+                    keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
+                                                         f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
+                    sent_ids.add((asset, sig.ts))
+                    # Pause : la bougie suivante est sautée, il y a au moins 1 minute libre avant le prochain signal
+                    pause["until"] = sig.ts + tf * (2 + args.pause_candles) - 5
+                    if len(candidates) > 1:
+                        print(f"{asset} {sig.direction} envoyé (le mieux classé de {len(candidates)})", flush=True)
             if results and (not args.hourly or args.send_setups):
                 # Un seul message pour tous les résultats de la minute (moins d'envois vers Telegram)
                 bg_send(notifier, "\n".join(results + [f"Bilan du jour {risk.pnl_pct:+.1f} % ({risk.wins} G / {risk.losses} P)"]
@@ -500,6 +525,8 @@ def main() -> None:
                     help="Avec --hourly : setups dont les signaux partent quand même sur Telegram")
     ap.add_argument("--send-assets", nargs="*", default=[],
                     help="Avec --send-setups : paires concernées (toutes si vide)")
+    ap.add_argument("--pause-candles", type=int, default=1,
+                    help="Mode test : bougies libres après chaque signal envoyé (1 = 1 minute)")
     ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital (0 = désactivé)")
     ap.add_argument("--real", action="store_true", help="Se connecter au compte réel (par défaut : démo)")
     ap.add_argument("--profile", choices=["rapide", "complet"], default=os.environ.get("PROFIL", "rapide"),

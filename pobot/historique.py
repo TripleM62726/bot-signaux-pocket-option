@@ -1,0 +1,78 @@
+"""Historique ancien de Pocket Option (bougies 1 minute) par loadHistoryPeriod, en lecture seule.
+
+Usage :
+  python -m pobot.historique --sonde                 # jusqu'où peut-on remonter ? (une paire)
+  python -m pobot.historique --jours 30 --out DOSSIER  # télécharge toutes les paires
+Utilise une seconde connexion démo, avec une demande à la fois, pour ne pas gêner le robot en marche.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import random
+import time
+from datetime import datetime, timezone
+
+from .candles import Candle, save_csv
+from .feed import PocketOptionFeed
+from .live import DEFAULT_ASSETS
+
+TF = 60
+utc = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%d/%m/%Y %H:%M")
+
+
+async def page(client, asset: str, end: float, offset: int):
+    """Une page de bougies finissant vers `end` (UTC). Renvoie ({ts: ligne}, données brutes) ; ({}, None) sans réponse."""
+    await client.ensure()
+    index = int(time.time() * 100) + random.randint(0, 99)
+    fut = client._wait_for(lambda ev, d: isinstance(d, dict) and str(d.get("index", "")) == str(index))
+    payload = {"asset": asset, "index": index, "time": int(end) + client.offset_s, "offset": offset, "period": TF}
+    try:
+        await client._send('42["loadHistoryPeriod",' + json.dumps(payload) + "]")
+        _, data = await asyncio.wait_for(fut, 12)
+    except asyncio.TimeoutError:
+        fut.cancel()
+        return {}, None
+    rows = {}
+    for ts, o, h, l, c in client._rows_from(data, TF):
+        k = int((ts - client.offset_s) // TF * TF)
+        rows[k] = (k, o, h, l, c)
+    return rows, data
+
+
+async def probe(client, asset: str) -> None:
+    now = int(time.time() // TF * TF)
+    for days, offset in ((0, 9000), (0, 60000), (1, 9000), (1, 60000), (3, 9000), (7, 9000), (14, 9000), (30, 9000),
+                         (45, 9000), (90, 9000), (180, 9000)):
+        rows, data = await page(client, asset, now - days * 86400, offset)
+        if data is None:
+            print(f"J-{days} offset {offset} : pas de réponse")
+        else:
+            items = data.get("data") or data.get("candles") or []
+            shape = type(items[0]).__name__ + (f" {sorted(items[0])}" if isinstance(items[0], dict) else f" x{len(items[0])}") if items else "vide"
+            span = f"{utc(min(rows))} -> {utc(max(rows))} UTC" if rows else "-"
+            print(f"J-{days} offset {offset} : {len(items)} éléments ({shape}), {len(rows)} bougies, {span}, champs {sorted(data)}")
+        await asyncio.sleep(1)
+
+
+async def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sonde", action="store_true")
+    ap.add_argument("--assets", nargs="+", default=DEFAULT_ASSETS)
+    ap.add_argument("--jours", type=int, default=30)
+    ap.add_argument("--out", default="historique")
+    args = ap.parse_args()
+    feed = PocketOptionFeed(demo=True)
+    await feed.connect()
+    try:
+        await feed.candles(args.assets[0], TF, count=50)  # apprend le décalage horaire du serveur
+        if args.sonde:
+            await probe(feed.client, args.assets[0])
+    finally:
+        await feed.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

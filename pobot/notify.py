@@ -134,6 +134,34 @@ class Notifier:
                 msg += " → TELEGRAM_BOT_TOKEN incorrect : recopie le token donné par @BotFather."
             return msg
 
+    KEYBOARD = {"keyboard": [[{"text": "▶️ Start"}, {"text": "⏸ Stop"}]], "resize_keyboard": True, "is_persistent": True}
+
+    def send_keyboard(self, text: str) -> None:
+        """Message avec les boutons Start / Stop affichés en bas de la discussion."""
+        if not self.enabled:
+            print(text, flush=True)
+            return
+        try:
+            self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": text,
+                                                  "reply_markup": self.KEYBOARD}).encode(), "application/json")
+        except Exception as e:
+            print(f"Envoi Telegram échoué : {str(e).replace(self.token or chr(0), '***')}", flush=True)
+
+    def get_updates(self, offset: Optional[int], wait: int = 25) -> list:
+        """Messages reçus par le bot (boutons appuyés). Attente longue : ne compte pas dans la limite d'envoi."""
+        if not self.enabled:
+            return []
+        body = {"timeout": wait, "allowed_updates": ["message"]}
+        if offset is not None:
+            body["offset"] = offset
+        req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/getUpdates",
+                                     data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        try:
+            return json.loads(urllib.request.urlopen(req, timeout=wait + 10).read()).get("result", [])
+        except Exception:
+            time.sleep(5)
+            return []
+
     def send(self, text: str, image_path: Optional[str] = None) -> Optional[int]:
         """Envoie le message (avec image si fournie). Renvoie l'identifiant Telegram du message."""
         if not self.enabled:

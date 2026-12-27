@@ -2,9 +2,6 @@ name: Historique OTC
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: ["pobot/historique.py", ".github/workflows/historique.yml"]
 
 permissions:
   contents: read

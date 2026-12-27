@@ -2,9 +2,6 @@ name: Expirations OTC
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: ["pobot/analyse_expirations.py", ".github/workflows/expirations.yml"]
 
 permissions:
   contents: read

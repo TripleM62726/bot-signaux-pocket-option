@@ -84,9 +84,11 @@ async def download(client, asset: str, start: int, end: int) -> dict:
     return {k: v for k, v in got.items() if start <= k < end}
 
 
-async def download_all(client, assets, days: int, out: str) -> None:
+async def download_all(client, assets, days: int, out: str, until: str | None = None) -> None:
     os.makedirs(out, exist_ok=True)
     end = int(time.time() // TF * TF) - TF
+    if until:
+        end = int(datetime.fromisoformat(until).replace(tzinfo=timezone.utc).timestamp())
     start = end - days * 86400
     slots = asyncio.Semaphore(3)  # trois paires à la fois, une demande en cours par paire
 
@@ -112,6 +114,7 @@ async def main() -> None:
     ap.add_argument("--sonde", action="store_true")
     ap.add_argument("--assets", nargs="+", default=DEFAULT_ASSETS)
     ap.add_argument("--jours", type=int, default=30)
+    ap.add_argument("--fin", help="Date de fin UTC (AAAA-MM-JJTHH:MM), maintenant par défaut")
     ap.add_argument("--out", default="historique")
     args = ap.parse_args()
     feed = PocketOptionFeed(demo=True)
@@ -121,7 +124,7 @@ async def main() -> None:
         if args.sonde:
             await probe(feed.client, args.assets[0])
         else:
-            await download_all(feed.client, args.assets, args.jours, args.out)
+            await download_all(feed.client, args.assets, args.jours, args.out, args.fin)
     finally:
         await feed.close()
 

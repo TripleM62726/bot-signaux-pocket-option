@@ -23,6 +23,11 @@ from .engine import blocked_reason, pattern_ok
 from .patterns import SETUPS
 
 EXPIRIES = (1, 2, 3, 4, 5)
+# Pistes repérées sur le mois du 26/11 au 27/12/2026, à juger sur d'autres mois : (famille, clé)
+TRACKS = (("setup_heure", "R9|03h"), ("setup_heure", "R9|04h"), ("setup_heure", "R5|13h"), ("setup_heure", "R26|02h"),
+          ("setup_heure", "R30|02h"), ("setup_heure", "R1|16h"), ("setup_heure", "R25|16h"), ("setup", "Q5"), ("setup", "R4"),
+          ("setup", "R7"), ("setup_paire", "Q22|EURGBP_otc"), ("setup_paire", "R25|EURGBP_otc"),
+          ("setup_paire", "R4|EURUSD_otc"), ("setup_paire", "Q7|USDCHF_otc"), ("setup_paire", "R20|AUDUSD_otc"))
 
 
 def replay(path: str):
@@ -89,6 +94,11 @@ def main(folder: str) -> None:
             ss = [full(fam, n, k) for n in EXPIRIES]
             if ss[0].n:
                 print(f"{k};{ss[0].n};" + ";".join(f"{s.winrate():.1%}" for s in ss))
+
+    print("\n## Pistes du mois du 26/11 au 27/12\ncle;trades;" + ";".join(f"{n} min" for n in EXPIRIES))
+    for fam, k in TRACKS:
+        ss = [full(fam, n, k) for n in EXPIRIES]
+        print(f"{k};{ss[0].n};" + ";".join(f"{s.winrate():.1%}" for s in ss))
 
     print(f"\n## Choix sur la 1re moitié (plus de {BE:.1%}), contrôle sur la 2e")
     for fam, need in (("setup", 200), ("setup_paire", 100), ("setup_heure", 100), ("paire", 200), ("heure", 200),

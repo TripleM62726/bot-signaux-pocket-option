@@ -189,7 +189,7 @@ async def run(args) -> None:
     pause = {"until": 0.0}
     health = {"last_ok": time.time(), "alerted": False}
     payout_missing = {"n": 0, "alerted": False}
-    control = {"on": True}
+    control = {"on": True, "assets": list(args.send_assets or args.assets)}
     tally = ui.new_tally(time.time())  # résultats des signaux envoyés (et eux seuls)
 
     async def commands() -> None:
@@ -200,11 +200,19 @@ async def run(args) -> None:
         while True:
             for up in await asyncio.to_thread(notifier.get_updates, offset):
                 offset = up["update_id"] + 1
+                cb = up.get("callback_query")
+                if cb:
+                    await on_pair_button(cb)
+                    continue
                 msg = up.get("message") or {}
                 if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id):
                     continue
                 act = ui.action(msg.get("text"))
                 if act is None:
+                    continue
+                if act == "paires":
+                    text, markup = pairs_menu()
+                    await asyncio.to_thread(notifier.send_inline, text, markup)
                     continue
                 if act not in ("start", "stop"):
                     await asyncio.to_thread(notifier.send_keyboard, answer(act))
@@ -218,12 +226,41 @@ async def run(args) -> None:
                 print(f"Bouton {'Start' if on else 'Stop'} : envoi des signaux {'activé' if on else 'coupé'}", flush=True)
                 await asyncio.to_thread(notifier.send_keyboard, ui.switched(on))
 
+    def pairs_menu():
+        return ui.pairs_menu(control["assets"], [(a, feed.payout(a)) for a in args.assets], args.min_payout)
+
+    async def on_pair_button(cb: dict) -> None:
+        """Bouton d'une paire dans la liste : l'ajoute ou la retire (seulement depuis TA discussion)."""
+        msg = cb.get("message") or {}
+        if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id) or not str(cb.get("data", "")).startswith("pair:"):
+            return
+        asset = cb["data"][5:]
+        if asset not in args.assets:
+            return
+        chosen = control["assets"]
+        if asset in chosen:
+            if len(chosen) == 1:
+                await asyncio.to_thread(notifier.answer_button, cb["id"], "Garde au moins une paire (ou appuie sur Stop).")
+                return
+            chosen.remove(asset)
+            note = f"{ui.name(asset)} retirée"
+        else:
+            chosen.append(asset)
+            note = f"{ui.name(asset)} ajoutée"
+        try:
+            recorder.add_pairs(chosen)
+        except OSError:
+            pass
+        print(f"Paires choisies : {' '.join(chosen)}", flush=True)
+        _, markup = pairs_menu()
+        await asyncio.to_thread(notifier.answer_button, cb["id"], note, msg.get("message_id"), markup)
+
     def answer(act: str) -> str:
         """Réponse aux boutons Bilan, État et Aide."""
         if act == "bilan":
             return ui.report(tally, risk, args.hourly)
         if act == "etat":
-            return ui.status(control["on"], setups_now(), [(a, feed.payout(a)) for a in args.send_assets or args.assets],
+            return ui.status(control["on"], setups_now(), [(a, feed.payout(a)) for a in control["assets"]],
                              args.schedule, time.time() - health["last_ok"], __version__, args.min_payout)
         return ui.help_text(args.entry_window)
 
@@ -233,7 +270,7 @@ async def run(args) -> None:
         au moins bon d'après l'analyse), puis la meilleure paire (ordre de --send-assets), puis le plus de setups."""
         allowed = setups_now()
         setup_rank = min((allowed.index(s) for s in sig.setups if s in allowed), default=99)
-        order = args.send_assets or args.assets
+        order = control["assets"]
         return (setup_rank, order.index(asset) if asset in order else 99, -len(sig.setups))
 
     def selected(asset: str, sig) -> bool:
@@ -241,7 +278,7 @@ async def run(args) -> None:
         if not args.hourly:
             return True
         allowed = setups_now()
-        if not (allowed and control["on"] and asset in (args.send_assets or args.assets)
+        if not (allowed and control["on"] and asset in (control["assets"])
                 and any(sid in allowed for sid in sig.setups)):
             return False
         if args.min_payout:
@@ -272,13 +309,16 @@ async def run(args) -> None:
     os.makedirs("signals", exist_ok=True)
     recorder = Recorder(args.record_dir, tf)
     if args.no_record:
-        # Collecte arrêtée (demande de Mike, 28/12) : plus rien n'est écrit, sauf l'état des boutons Start / Stop.
+        # Collecte arrêtée (demande de Mike, 28/12) : plus de bougies ni pré-alertes ; restent l état des boutons, les paires choisies et les résultats (bilan du soir).
         # Les signaux et le bilan horaire n'en ont pas besoin (bougies gardées en mémoire).
         recorder.add_candles = lambda *a, **k: 0
-        recorder.add_result = lambda *a, **k: None
+        # add_result reste actif : le bilan du soir lit les résultats du jour (petit fichier)
         recorder.add_prealert = lambda *a, **k: None
         args.no_export = True
     control["on"] = recorder.last_state(default=True)
+    saved_pairs = [a for a in (recorder.last_pairs() or []) if a in args.assets]
+    if saved_pairs:
+        control["assets"] = saved_pairs
     if args.hourly and args.send_setups:
         keep(asyncio.create_task(commands()))
 
@@ -310,10 +350,11 @@ async def run(args) -> None:
     elif not book.loaded:
         bg_send(notifier, f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
                           "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
+    chosen_now = control["assets"]
     print(f"Robot démarré · version {__version__} · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
           f"{settings.min_history} bougies) · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
           f"Telegram {'en échec (console)' if tg_problem else 'actif'} · payouts connus : "
-          f"{', '.join(f'{x.replace(chr(95) + 'otc', '')} {feed.payout(x)} %' for x in (args.send_assets or args.assets) if feed.payout(x)) or 'aucun'}",
+          f"{', '.join(f'{x.replace(chr(95) + 'otc', '')} {feed.payout(x)} %' for x in chosen_now if feed.payout(x)) or 'aucun'}",
           flush=True)
     async def prealert_scan(close_ts: int) -> None:
         """Quelques secondes avant la clôture : analyse la bougie en cours comme si elle était finie."""
@@ -379,7 +420,7 @@ async def run(args) -> None:
                 bg_send(notifier, f"⚠️ PANNE : plus aucune bougie reçue depuis {int(silent // 60)} min. "
                                   f"Le robot essaie de se reconnecter.")
             if args.min_payout and payout_missing["n"] >= 5 and not payout_missing["alerted"] \
-                    and not any(feed.payout(a) for a in (args.send_assets or args.assets)):
+                    and not any(feed.payout(a) for a in (control["assets"])):
                 payout_missing["alerted"] = True
                 bg_send(notifier, "⚠️ Le robot n'arrive pas à lire les payouts de Pocket Option : les signaux "
                                   f"ne sont pas envoyés (filtre à plus de {args.min_payout} %). Le bilan de chaque heure continue.")
@@ -404,6 +445,11 @@ async def run(args) -> None:
                 if hour_now != hour["key"]:
                     if hour["n"]:
                         bg_send(notifier, ui.hourly(hour, risk))
+                    if args.evening_hour is not None and int(hour_now[-2:]) == args.evening_hour and hour["key"]:
+                        today = hour_now[:10]
+                        rows = recorder.results_of_day(today)
+                        if rows:
+                            bg_send(notifier, ui.evening(rows, datetime.strptime(today, "%Y-%m-%d").strftime("%d/%m")))
                     hour.update(key=hour_now, n=0, w=0, l=0, assets={}, setups={})
             if not risk.stopped:
                 stop_announced = False
@@ -567,6 +613,8 @@ def main() -> None:
                     help="Avec --send-setups : paires concernées (toutes si vide)")
     ap.add_argument("--schedule", nargs="*", default=[],
                     help="Setups envoyés selon l'heure locale, ex. 0-5=R10,R25 12-17=R6 (sinon --send-setups)")
+    ap.add_argument("--evening-hour", type=int, default=None,
+                    help="Heure locale du bilan du soir (par setup, paire et heure), ex. 21")
     ap.add_argument("--min-payout", type=int, default=0,
                     help="Mode test : n'envoyer que si le payout de la paire est STRICTEMENT au-dessus (ex. 90)")
     ap.add_argument("--pause-candles", type=int, default=1,

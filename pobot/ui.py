@@ -24,17 +24,20 @@ def plain(text: str) -> str:
     return html.unescape(re.sub(r"</?(?:b|i|blockquote)(?: expandable)?>", "", text)) if isinstance(text, Html) else text
 
 
-START, STOP, REPORT, STATUS, HELP = "▶️ Start", "⏸ Stop", "📊 Bilan", "📡 État", "❓ Aide"
-KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}], [{"text": REPORT}, {"text": STATUS}, {"text": HELP}]],
+START, STOP, REPORT, STATUS, HELP, PAIRS = "▶️ Start", "⏸ Stop", "📊 Bilan", "📡 État", "❓ Aide", "💱 Paires"
+KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}, {"text": PAIRS}],
+                         [{"text": REPORT}, {"text": STATUS}, {"text": HELP}]],
             "resize_keyboard": True, "is_persistent": True}
 COMMANDS = [("start", "Recevoir les signaux"), ("stop", "Couper les signaux"), ("bilan", "Mes résultats"),
-            ("etat", "Ce que fait le robot en ce moment"), ("aide", "Comment lire un signal")]
+            ("etat", "Ce que fait le robot en ce moment"), ("paires", "Choisir les paires des signaux"),
+            ("aide", "Comment lire un signal")]
 
 
 def action(text: str) -> Optional[str]:
     """Bouton appuyé ou commande tapée -> start, stop, bilan, etat, aide (None si autre chose)."""
     t = (text or "").lower()
     for name, words in (("bilan", ("bilan",)), ("etat", ("état", "etat")), ("aide", ("aide", "help")),
+                        ("paires", ("paire",)),
                         ("start", ("start", "reprendre")), ("stop", ("stop", "pause"))):
         if any(w in t for w in words):
             return name
@@ -199,6 +202,51 @@ def status(on: bool, setups: Sequence[str], payouts: Sequence[Tuple[str, Optiona
     return Html("\n".join(lines + ["", f"<i>Version {esc(version)}</i>"]))
 
 
+def pairs_menu(chosen: Sequence[str], payouts: Sequence[Tuple[str, Optional[int]]], min_payout: int = 0):
+    """Message + boutons pour cocher / décocher les paires dont on reçoit les signaux."""
+    rows, line = [], []
+    for a, p in payouts:
+        mark = "✅" if a in chosen else "⬜"
+        line.append({"text": f"{mark} {name(a).replace(' OTC', '')}{f' {p}%' if p else ''}", "callback_data": f"pair:{a}"})
+        if len(line) == 3:
+            rows.append(line)
+            line = []
+    if line:
+        rows.append(line)
+    text = Html("💱 <b>Paires des signaux</b>\nAppuie sur une paire pour l'ajouter ✅ ou la retirer ⬜."
+                + (f"\n<i>Le chiffre est le gain actuel ; un signal ne part qu'au-dessus de {min_payout} %.</i>"
+                   if min_payout else ""))
+    return text, {"inline_keyboard": rows}
+
+
+def evening(rows: Sequence[dict], day: str) -> str:
+    """Bilan du soir : tous les signaux analysés du jour, par setup, par paire et par heure."""
+    def rate(w, n):
+        return pct(w / n) if n else "-"
+
+    def table(key, label, k=3):
+        book: Dict[str, list] = {}
+        for r in rows:
+            for x in key(r):
+                st = book.setdefault(x, [0, 0])
+                st[0] += r["win"]
+                st[1] += 1
+        ok = [(n, w, t) for n, (w, t) in book.items() if t >= 5]
+        ok.sort(key=lambda x: (-x[1] / x[2], -x[2]))
+        fmt = lambda xs: ", ".join(f"{esc(label(n))} {rate(w, t)} ({t})" for n, w, t in xs) or "pas assez de trades"
+        return fmt(ok[:k]), fmt(ok[::-1][:k])
+
+    n = len(rows)
+    w = sum(r["win"] for r in rows)
+    lines = [f"🌙 <b>Bilan du {esc(day)} : {rate(w, n)}</b>", f"{w} gagnés sur {n} signaux analysés (envoyés ou non)", ""]
+    for title, key, label in (("🎯 Setups", lambda r: r["setups"], str), ("💱 Paires", lambda r: [r["asset"]], pair_name),
+                              ("🕐 Heures", lambda r: [r["hour"]], lambda h: f"{h} h")):
+        best, worst = table(key, label)
+        lines += [f"<b>{title}</b>", f"⬆️ Meilleurs : {best}", f"⬇️ Moins bons : {worst}", ""]
+    lines.append("<i>Entre parenthèses : nombre de trades (5 au moins). Il faut plus de 54 % pour gagner.</i>")
+    return Html("\n".join(lines))
+
+
 def help_text(entry_window: int) -> str:
     steps: List[str] = [
         "❓ <b>Comment utiliser le robot</b>", "",
@@ -209,6 +257,6 @@ def help_text(entry_window: int) -> str:
         "<b>BUY ⬆️</b> : le prix doit monter. <b>SELL ⬇️</b> : le prix doit descendre.", "",
         "<b>Les boutons</b>",
         f"{START} : recevoir les signaux", f"{STOP} : les couper", f"{REPORT} : tes résultats",
-        f"{STATUS} : paires, gains et setups du moment", "",
+        f"{STATUS} : paires, gains et setups du moment", f"{PAIRS} : choisir les paires des signaux", "",
         "⚠️ La réussite n'est pas encore validée : reste sur le compte démo."]
     return Html("\n".join(steps))

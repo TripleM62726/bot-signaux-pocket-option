@@ -10,7 +10,7 @@ import csv
 import os
 import zipfile
 from datetime import datetime, timezone
-from typing import Dict, Iterable, Optional
+from typing import Dict, Iterable, List, Optional
 
 from .candles import Candle
 
@@ -93,6 +93,46 @@ class Recorder:
             if header:
                 w.writerow(["date_utc", "envoi"])
             w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), "start" if on else "stop"])
+
+    def add_pairs(self, assets) -> None:
+        """Paires choisies dans Telegram (bouton Paires), gardées entre les relances."""
+        path = os.path.join(self.folder, "journal_paires.csv")
+        header = not os.path.exists(path)
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if header:
+                w.writerow(["date_utc", "paires"])
+            w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), " ".join(sorted(assets))])
+
+    def last_pairs(self) -> Optional[List[str]]:
+        path = os.path.join(self.folder, "journal_paires.csv")
+        try:
+            with open(path, newline="", encoding="utf-8") as f:
+                rows = [r for r in csv.reader(f) if len(r) == 2 and r[0][:2] == "20"]
+        except OSError:
+            return None
+        return sorted(rows, key=lambda r: r[0])[-1][1].split() if rows else None
+
+    def results_of_day(self, day: str) -> List[dict]:
+        """Résultats des signaux dont la bougie signal tombe ce jour-là (heure locale), pour le bilan du soir."""
+        path = os.path.join(self.folder, "journal_signaux.csv")
+        out, seen = [], set()
+        try:
+            with open(path, newline="", encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    try:
+                        t = datetime.strptime(r["bougie_signal_utc"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).astimezone()
+                    except (KeyError, ValueError):
+                        continue
+                    key = (r.get("actif"), r.get("bougie_signal_utc"), r.get("direction"))
+                    if t.strftime("%Y-%m-%d") != day or key in seen or r.get("resultat") == "egalite":
+                        continue
+                    seen.add(key)
+                    out.append({"asset": r["actif"], "setups": (r.get("setups") or "").split("+"),
+                                "hour": t.hour, "win": r.get("resultat") == "gagne"})
+        except OSError:
+            pass
+        return out
 
     def last_state(self, default: bool = True) -> bool:
         path = os.path.join(self.folder, "journal_envoi.csv")

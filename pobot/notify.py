@@ -175,7 +175,7 @@ class Notifier:
         """Messages reçus par le bot (boutons appuyés). Attente longue : ne compte pas dans la limite d'envoi."""
         if not self.enabled:
             return []
-        body = {"timeout": wait, "allowed_updates": ["message"]}
+        body = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
         if offset is not None:
             body["offset"] = offset
         req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/getUpdates",
@@ -231,6 +231,30 @@ class Notifier:
                        "application/json")
         except Exception:
             pass
+
+    def send_inline(self, text: str, markup: dict) -> None:
+        """Message avec des boutons dans le message (liste des paires)."""
+        if not self.enabled:
+            print(plain(text), flush=True)
+            return
+        try:
+            self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": text, "reply_markup": markup,
+                                                  **_fmt(text)}).encode(), "application/json")
+        except Exception as e:
+            print(f"Envoi Telegram échoué : {str(e).replace(self.token or chr(0), '***')}", flush=True)
+
+    def answer_button(self, callback_id: str, text: str, message_id: Optional[int] = None,
+                      markup: Optional[dict] = None) -> None:
+        """Réponse à un bouton du message : petite bulle + mise à jour des cases cochées (hors limite d'envoi)."""
+        for method, body in (("answerCallbackQuery", {"callback_query_id": callback_id, "text": text}),
+                             ("editMessageReplyMarkup", {"chat_id": self.chat_id, "message_id": message_id,
+                                                         "reply_markup": markup})):
+            if method == "editMessageReplyMarkup" and (message_id is None or markup is None):
+                continue
+            try:
+                self._http(method, json.dumps(body).encode(), "application/json")
+            except Exception:
+                pass
 
     def edit_text(self, message_id: Optional[int], text: str) -> None:
         """Modifie le texte d'un message déjà envoyé (minuterie, pré-alerte confirmée ou annulée)."""

@@ -115,6 +115,8 @@ class PocketOptionClient:
         self._fails = 0
         self.offset_s = 0  # décalage horaire du serveur, appris sur les bougies reçues
         self.store: Dict[Tuple[str, int], Dict[int, Tuple[float, float, float, float, float]]] = {}
+        self.payouts: Dict[str, int] = {}  # payout % par actif, mis à jour quand Pocket Option envoie la liste
+        self.payouts_at = 0.0
         self._history_ok = True  # loadHistoryPeriod répond-il ?
         self.last_rx = 0.0
 
@@ -236,9 +238,21 @@ class PocketOptionClient:
                 book[k] = (k, price, price, price, price) if c is None else \
                     (k, c[1], max(c[2], price), min(c[3], price), price)
 
+    def _on_assets(self, data: Any) -> None:
+        """Liste des actifs (updateAssets) : [id, nom, libellé, type, précision, payout %, ...]. Garde les payouts."""
+        n = 0
+        for a in data:
+            if isinstance(a, list) and len(a) > 5 and isinstance(a[1], str) and isinstance(a[5], (int, float)):
+                self.payouts[a[1]] = int(a[5])
+                n += 1
+        if n:
+            self.payouts_at = time.time()
+
     def _dispatch(self, event: str, data: Any) -> None:
         if event == "updateStream":
             self._on_stream(data)
+        elif isinstance(data, list) and data and isinstance(data[0], list) and len(data[0]) > 5:
+            self._on_assets(data)
         for item in list(self._waiters):
             pred, fut = item
             if fut.done():

@@ -110,13 +110,14 @@ def timer_line(t: Timing, now: float) -> str:
 
 
 def caption(asset: str, sig: Signal, tf: int, risk: DayRisk, scores: List[Optional[SetupScore]],
-            timing: Timing, now: float) -> str:
+            timing: Timing, now: float, payout: Optional[int] = None) -> str:
     arrow = "🟢 BUY / CALL ⬆️" if sig.direction == "CALL" else "🔴 SELL / PUT ⬇️"
     best = best_score(scores)
     head = (f"Réussite sur périodes jamais vues : {best.winrate:.0%}" if best else
             "⚠️ Réussite inconnue : signal NON validé par un backtest (reste sur le démo)")
     return "\n".join([arrow, timer_line(timing, now), f"Actif : {asset.replace('_otc', ' OTC')}", head,
-                      f"Expiration : {tf // 60} min",
+                      f"Expiration : {tf // 60} min"
+                      + (f" · Payout actuel : {payout} % (à vérifier sur Pocket Option)" if payout else ""),
                       "Setups :", *score_lines(scores, sig),
                       f"Mise : {risk.stake_pct:g} % du capital · Bilan du jour : {risk.pnl_pct:+.1f} %"])
 
@@ -354,7 +355,9 @@ async def run(args) -> None:
                           "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
     print(f"Robot démarré · version {__version__} · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
           f"{settings.min_history} bougies) · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
-          f"Telegram {'en échec (console)' if tg_problem else 'actif'}", flush=True)
+          f"Telegram {'en échec (console)' if tg_problem else 'actif'} · payouts connus : "
+          f"{', '.join(f'{x.replace(chr(95) + 'otc', '')} {feed.payout(x)} %' for x in (args.send_assets or args.assets) if feed.payout(x)) or 'aucun'}",
+          flush=True)
     async def prealert_scan(close_ts: int) -> None:
         """Quelques secondes avant la clôture : analyse la bougie en cours comme si elle était finie."""
         for asset in args.assets:
@@ -519,7 +522,7 @@ async def run(args) -> None:
                                          path=os.path.join("signals", f"{a}_{ts}.png"))
 
                 def make_text(now, a=asset, sg=sig, sc=scores, tm=timing):
-                    return caption(a, sg, tf, risk, sc, tm, now)
+                    return caption(a, sg, tf, risk, sc, tm, now, payout=feed.payout(a))
 
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
                 if args.hourly:

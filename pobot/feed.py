@@ -80,6 +80,10 @@ class PocketOptionFeed:
         except AuthRefused as e:
             raise SystemExit("Pocket Option refuse la session (SSID expiré ?) : " + self._clean(str(e)))
 
+    def payout(self, asset: str):
+        """Dernier payout connu de l'actif (en %), ou None."""
+        return self.client.payouts.get(asset)
+
     async def candles(self, asset: str, timeframe_s: int, count: int = 300,
                       end_time: Optional[datetime] = None) -> List[Candle]:
         try:

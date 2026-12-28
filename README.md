@@ -82,8 +82,10 @@ python -m pobot.live --timeframe 60
   (mise `--stake 1` % du capital). À **−10 %** (`--daily-stop`), il s'arrête pour la journée.
 - Si deux setups donnent des directions opposées, aucun signal.
 - Filtres des documents appliqués : pas de marché plat, pas de bougie énorme (marché qui fluctue trop),
-  pas de doji ni de marteau dans le pattern, tendance « grande et petite dans le même sens » (EMA 50 et
-  EMA 200) quand le setup l'exige.
+  pas de doji dans le pattern, pas de marteau en bougie signal quand Roodensly le demande, et le marché
+  exigé par chaque setup (range, zone de support ou résistance, tendance « grande et petite dans le même
+  sens »). Ce marché est noté dans `market`, à la fin de `pobot/patterns.py`.
+- Une simple suite de couleurs (SEQ_BULL/SEQ_BEAR) s'efface devant un setup plus précis de sens opposé.
 - Les news ne sont pas filtrées automatiquement : évite de trader autour des annonces.
 
 ## Boutons Telegram
@@ -125,11 +127,13 @@ désactiver). Envoie ce fichier dans le projet pour faire le backtest sur les vr
 
 `pobot/patterns.py` contient un détecteur par setup, avec sa description. UG = Ultimate Guide,
 R = Roodensly, Q = QUOTEX, SR = rebond sur support ou résistance déjà testé, EMA_BUY/EMA_SELL =
-croisement EMA 3 / EMA 10 filtré par le stochastique (14, 3, 3 ; seuils 80/20), SEQ_BULL/SEQ_BEAR = séquences de couleurs. Non codés : Sureshot 10
-(« remplir la mèche », trop subjectif), QUOTEX 11 (bougies de 30 s) et QUOTEX 24 (marché réel). QUOTEX 14,
+croisement EMA 3 / EMA 10 filtré par le stochastique (14, 3, 3 ; seuils 80/20), SEQ_BULL/SEQ_BEAR = séquences de couleurs. Non codés : QUOTEX 11 (bougies de 30 s) et QUOTEX 24 (marché réel). QUOTEX 14,
 20 et 21 sont déjà couverts par UG1, R20 et R19 ; Q15 couvre aussi QUOTEX 13. Les interprétations des
 passages ambigus sont notées dans le code. Aucun setup QUOTEX n'est encore validé par un backtest, et
 certains contredisent les autres : dans ce cas, le robot n'envoie rien.
+
+`setup_stats.json` (taux affichés dans les signaux) se recalcule avec `python -m pobot.stats_documents`, lancé par
+le workflow « Taux par setup » à la main, ou quand ce script change sur une branche : à relancer après toute modification des détecteurs.
 
 ## Tests
 

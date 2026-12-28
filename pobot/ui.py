@@ -83,6 +83,9 @@ def timer_line(timing, now: float) -> str:
     return Html(f"⏱ <b>ENTRE MAINTENANT</b> : encore {left} s")
 
 
+MIN_SOLID = 500  # en dessous, un bon taux peut venir du hasard
+
+
 def signal(asset: str, sig, tf: int, stake_pct: float, scores: Sequence, timing, now: float,
            payout: Optional[int] = None) -> str:
     rates = [f"{esc(sid)} {pct(sc.winrate)}" if sc else esc(sid) for sid, sc in zip(sig.setups, scores)]
@@ -97,7 +100,10 @@ def signal(asset: str, sig, tf: int, stake_pct: float, scores: Sequence, timing,
         lines.append("⚠️ Réussite non validée : reste sur le démo")
     else:
         need = 1 / (1 + (payout or 85) / 100)  # taux à partir duquel on gagne de l'argent avec ce gain
-        if max(sc.winrate for sc in scores if sc) <= need:
+        solid = [sc.winrate for sc in scores if sc and sc.trades >= MIN_SOLID]
+        if not solid:
+            lines.append("⚠️ Trop peu de trades pour juger ce taux : reste sur le démo")
+        elif max(solid) <= need:
             lines.append(f"⚠️ Il faut plus de {pct(need)} pour gagner : reste sur le démo")
     return Html("\n".join(lines))
 

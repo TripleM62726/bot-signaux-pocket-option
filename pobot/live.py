@@ -382,7 +382,9 @@ async def run(args) -> None:
             sig = ict_signal(cs)
             if sig:
                 return sig
-        return scan(cs, settings, enabled_for(asset), ctx=ctx)
+        # R3 sur le forex réel garde les règles du test qui a justifié ce mode (sans le filtre de zone SNR)
+        real = asset in R3_ASSETS and asset not in args.assets
+        return scan(cs, settings, enabled_for(asset), ctx=ctx, market=not real)
 
     def scan_assets() -> List[str]:
         """Paires lues à chaque minute : les 15 OTC, plus le forex réel quand le mode R3 est actif."""

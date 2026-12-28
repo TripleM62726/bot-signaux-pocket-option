@@ -22,7 +22,7 @@ from typing import Dict, List, Sequence, Tuple
 from . import __version__
 from .candles import Candle, load_csv
 from .context import Settings, build_context
-from .engine import blocked_reason, pattern_ok
+from .engine import blocked_reason, detect
 from .patterns import SETUPS
 
 WINDOW = 600  # bougies de contexte (largement assez pour l'EMA 200)
@@ -87,10 +87,9 @@ def trades_of(candles: Sequence[Candle], settings: Settings) -> List[Trade]:
             continue
         entry, exit_ = candles[i].close, candles[i + 1].close
         for s in SETUPS:
-            if pattern_ok(cs, s):
-                d = s.detect(cs, ctx)
-                if d:
-                    out.append((candles[i].ts, s.id, outcome(d, entry, exit_)))
+            d = detect(cs, ctx, s)
+            if d:
+                out.append((candles[i].ts, s.id, outcome(d, entry, exit_)))
     return out
 
 

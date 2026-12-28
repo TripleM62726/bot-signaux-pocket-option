@@ -54,9 +54,16 @@ def test_r21_half_rejection():
     assert det("R21", cs) == "CALL"
 
 
-def test_sequences():
-    assert det("SEQ_BULL", seq((0, 1), (1, 2), (2, 1), (1, 0.5), (0.5, 1))) == "CALL"  # ..GRRG
-    assert det("SEQ_BEAR", seq((0, 1), (1, 0), (0, 1), (1, 2), (2, 1))) == "PUT"  # ..RGGR
+def test_sequences_enter_on_the_last_letter():
+    for tail in ("GRR", "RGR", "GGR"):  # GRRG, RGRG, GGRG : achat avant la dernière bougie
+        assert det("SEQ_BULL", colored(tail)) == "CALL" and det("SEQ_BEAR", colored(tail)) is None
+    for tail in ("RGG", "GRG", "RRG"):
+        assert det("SEQ_BEAR", colored(tail)) == "PUT" and det("SEQ_BULL", colored(tail)) is None
+    assert det("SEQ_BULL", colored("RRR")) is None and det("SEQ_BEAR", colored("GGG")) is None
+
+
+def colored(text):
+    return seq(*((1, 2) if x == "G" else (2, 1) for x in text))
 
 
 def _random_walk(n, seed=1):
@@ -257,10 +264,47 @@ def test_quotex_big_candle_doji_and_shrinking():
     assert det("Q26", seq((1, 3), (3, 4.5), (4.5, 5.5), (5.5, 4.7), (4.7, 4.6)), r) == "CALL"
 
 
-def test_long_wick_setups_accept_hammer():
+def test_hammer_refused_only_where_the_document_says_so():
     from pobot.engine import pattern_ok
     cs = seq((1, 2), (2, 3), (3, 4)) + [C(4, 3.7, lo=2.9)]
-    assert pattern_ok(cs, SETUPS_BY_ID["Q9"]) and not pattern_ok(cs, SETUPS_BY_ID["Q16"])
+    for sid in ("Q9", "Q16", "UG6", "UG7", "R7", "R19", "R21", "R22"):
+        assert pattern_ok(cs, SETUPS_BY_ID[sid]), sid
+    for sid in ("R1", "R3", "R9", "R25", "R27"):
+        assert not pattern_ok(cs, SETUPS_BY_ID[sid]), sid
+
+
+def test_figures_with_wicks_outside():
+    """Figures 19, 27 et 28 de Roodensly : les mèches peuvent dépasser un peu, pas les corps."""
+    assert det("R19", [C(8, 10), C(10, 9, hi=10.1), C(9, 9.5, hi=10.2)]) == "CALL"
+    assert det("R19", [C(8, 10), C(10, 9, hi=10.1), C(9, 9.5, hi=10.5)]) is None
+    box = [C(10, 14), C(13.8, 13, hi=14.6), C(13, 12), C(12, 10.5, lo=9.5), C(10.4, 15)]
+    assert det("R27", box) == "CALL"
+    assert det("R28", [Candle(c.ts, 20 - c.open, 20 - c.low, 20 - c.high, 20 - c.close) for c in box]) == "PUT"
+    assert det("R27", box[:3] + [C(12, 9.5), C(9.4, 15)]) is None  # le corps sort de la boîte
+
+
+def test_ug10_wick_to_fill():
+    assert det("UG10", [C(10, 9.5, lo=8)]) == "PUT" and det("UG10", [C(9.5, 10, hi=11.5)]) == "CALL"
+    assert det("UG10", [C(10, 9, lo=8.5)]) is None
+
+
+def test_market_required_by_document():
+    from pobot.engine import detect
+    ctx = lambda trend, *lv: Context(atr=1.0, trend_small=trend, trend_big=trend, levels=list(lv), touch_tol=0.15)
+    r9, r3 = seq((1, 2), (2, 3), (3.1, 0.5)), seq((10, 9), (9, 8.5), (8.5, 8), (8, 6))
+    assert detect(r9, ctx(0), SETUPS_BY_ID["R9"]) == "CALL" and detect(r9, ctx(1), SETUPS_BY_ID["R9"]) is None
+    assert detect(r3, ctx(0, 6.5), SETUPS_BY_ID["R3"]) == "CALL" and detect(r3, ctx(0, 20), SETUPS_BY_ID["R3"]) is None
+    assert detect(r3, ctx(0, 20), SETUPS_BY_ID["R3"], market=False) == "CALL"  # mode R3 réel : règles du test
+    r11 = [C(12, 10), C(10, 9.5, lo=9), C(9.5, 14), C(13.9, 13, lo=12.1)]
+    assert detect(r11, ctx(1, 12.1), SETUPS_BY_ID["R11"]) == "CALL" and detect(r11, ctx(-1, 12.1), SETUPS_BY_ID["R11"]) is None
+
+
+def test_color_sequence_does_not_cancel_a_precise_setup():
+    s = Settings.profile("rapide")
+    ctx = Context(atr=1.6, trend_small=-1, trend_big=-1, touch_tol=0.15)
+    cs = _random_walk(90) + seq((6, 5), (5, 4), (4, 3), (3, 2), (2, 3), (3, 1.8))  # UG4 : vente ; ..RGR : séquence d'achat
+    only = lambda *ids: scan(cs, s, ids, ctx=ctx)
+    assert only("SEQ_BULL").direction == "CALL" and only("SEQ_BULL", "UG4").setups == ["UG4"]
 
 
 def test_support_resistance_bounce():

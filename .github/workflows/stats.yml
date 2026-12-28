@@ -1,11 +1,11 @@
-name: Fidélité aux documents
+name: Taux par setup
 
 # Relancer : modifier l'un de ces fichiers sur une branche, ou lancer à la main. Lecture d'artefacts seulement, aucun secret.
 on:
   workflow_dispatch:
   push:
     branches: ["claude/**"]
-    paths: ["pobot/analyse_fidelite.py", ".github/workflows/fidelite.yml"]
+    paths: ["pobot/patterns.py", "pobot/engine.py", "pobot/stats_documents.py", ".github/workflows/stats.yml"]
 
 permissions:
   contents: read
@@ -31,4 +31,4 @@ jobs:
             mkdir -p "$n"; unzip -oq a.zip -d "$n"; ls "$n" | wc -l
           done
       - name: Backtest
-        run: python -m pobot.analyse_fidelite ete-historique-otc ancien-historique-otc historique-otc
+        run: python -m pobot.stats_documents ete-historique-otc ancien-historique-otc historique-otc

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Sequence
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 from .candles import Candle, is_doji, is_hammer
 from .context import Context, Settings, build_context
@@ -14,6 +14,8 @@ class Signal:
     ts: int  # début de la bougie signal
     direction: str  # CALL / PUT
     setups: List[str]
+    zone: Optional[Tuple[float, float]] = None  # zone de correction (bas, haut), stratégie ICT-SMC seulement
+    notes: Tuple[str, ...] = ()  # lignes d'explication à montrer dans le message
 
 
 def blocked_reason(cs: Sequence[Candle], ctx: Context) -> Optional[str]:

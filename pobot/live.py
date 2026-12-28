@@ -17,6 +17,7 @@ from .candles import Candle
 from .context import Settings, build_context
 from .engine import Signal, scan
 from .feed import PocketOptionFeed
+from .ict import SETUP_ID as ICT, ict_signal
 from .image import render_signal
 from .notify import Notifier
 from .recorder import Recorder
@@ -343,7 +344,18 @@ async def run(args) -> None:
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "r3":  # R3 sur le forex réel, gain de 90 % ou plus
             return r3_real(asset, sig.setups, sig.direction, cs, tf) and payout_ok(asset, R3_MIN_PAYOUT, strict=False)
+        if name == "ict":  # ICT-SMC (pobot/ict.py), sur les paires OTC cochées, filtre de gain habituel
+            return asset in control["assets"] and ICT in sig.setups \
+                and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         return False
+
+    def detect(asset: str, cs, ctx) -> Optional[Signal]:
+        """Signal de la bougie : celui d'ICT-SMC d'abord quand ce mode est actif, sinon celui des setups."""
+        if control["mode"] == "ict" and asset in args.assets:
+            sig = ict_signal(cs)
+            if sig:
+                return sig
+        return scan(cs, settings, enabled_for(asset), ctx=ctx)
 
     def scan_assets() -> List[str]:
         """Paires lues à chaque minute : les 15 OTC, plus le forex réel quand le mode R3 est actif."""
@@ -438,8 +450,7 @@ async def run(args) -> None:
             upto = [c for c in cs if c.ts < close_ts]  # bougies finies + bougie en cours
             if len(upto) < settings.min_history + 1 or upto[-1].ts != close_ts - tf:
                 continue
-            enabled = enabled_for(asset)
-            sig = scan(upto, settings, enabled, ctx=build_context(upto, settings))
+            sig = detect(asset, upto, build_context(upto, settings))
             if not sig or not selected(asset, sig, upto) or (args.hourly and close_ts < pause["until"]):
                 continue
             task = keep(asyncio.create_task(asyncio.to_thread(
@@ -587,8 +598,7 @@ async def run(args) -> None:
                 if risk.stopped:
                     continue
                 ctx = build_context(closed, settings)
-                enabled = enabled_for(asset)
-                sig = scan(closed, settings, enabled, ctx=ctx)
+                sig = detect(asset, closed, ctx)
                 pre = prealerts.pop(asset, None)
                 if pre:
                     confirmed = bool(sig) and sig.direction == pre[0] and sig.ts == pre[1]
@@ -613,7 +623,7 @@ async def run(args) -> None:
                 def img_job(cl=closed, sg=sig, a=asset, lv=level, b=best, tm=timing, ts=last.ts):
                     return render_signal(cl, sg.direction, a, tf, sg.setups, lv,
                                          winrate=b.winrate if b else None, trades=b.trades if b else None,
-                                         timing=(tm.entry_start, tm.deadline, tm.expiry), payout=feed.payout(a),
+                                         timing=(tm.entry_start, tm.deadline, tm.expiry), payout=feed.payout(a), zone=sg.zone,
                                          path=os.path.join("signals", f"{a}_{ts}.png"))
 
                 def make_text(now, a=asset, sg=sig, sc=scores, tm=timing):

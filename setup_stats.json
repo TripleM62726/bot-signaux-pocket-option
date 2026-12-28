@@ -1,4 +1,5 @@
-{"min_trades":200,"min_oos":200,"all":{"UG1":{"winrate_oos":0.5016,"trades_oos":150396,"kept":false},
+{"min_trades":200,"min_oos":200,"all":{"ICT":{"winrate_oos":0.519,"trades_oos":2585,"kept":false},
+"UG1":{"winrate_oos":0.5016,"trades_oos":150396,"kept":false},
 "UG2":{"winrate_oos":0.4971,"trades_oos":150231,"kept":false},
 "UG3":{"winrate_oos":0.4913,"trades_oos":4146,"kept":false},
 "UG4":{"winrate_oos":0.4989,"trades_oos":4219,"kept":false},

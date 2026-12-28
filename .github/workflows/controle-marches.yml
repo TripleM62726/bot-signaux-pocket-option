@@ -2,9 +2,6 @@ name: Controle des marches
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/controle-marches.yml"]
 
 permissions:
   contents: read

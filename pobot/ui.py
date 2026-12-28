@@ -1,0 +1,214 @@
+"""Tout ce que l'utilisateur lit dans Telegram : textes, boutons et menu. Aucun calcul ni envoi ici.
+
+Règle : la première ligne dit l'essentiel (c'est elle qu'on voit dans la notification du téléphone)."""
+from __future__ import annotations
+
+import html
+import re
+from datetime import datetime
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from .image import pair_name
+
+
+class Html(str):
+    """Texte mis en forme pour Telegram (gras, encadré dépliable)."""
+
+
+def esc(value) -> str:
+    return html.escape(str(value), quote=False)
+
+
+def plain(text: str) -> str:
+    """Version sans balises, pour la console."""
+    return html.unescape(re.sub(r"</?(?:b|i|blockquote)(?: expandable)?>", "", text)) if isinstance(text, Html) else text
+
+
+START, STOP, REPORT, STATUS, HELP = "▶️ Start", "⏸ Stop", "📊 Bilan", "📡 État", "❓ Aide"
+KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}], [{"text": REPORT}, {"text": STATUS}, {"text": HELP}]],
+            "resize_keyboard": True, "is_persistent": True}
+COMMANDS = [("start", "Recevoir les signaux"), ("stop", "Couper les signaux"), ("bilan", "Mes résultats"),
+            ("etat", "Ce que fait le robot en ce moment"), ("aide", "Comment lire un signal")]
+
+
+def action(text: str) -> Optional[str]:
+    """Bouton appuyé ou commande tapée -> start, stop, bilan, etat, aide (None si autre chose)."""
+    t = (text or "").lower()
+    for name, words in (("bilan", ("bilan",)), ("etat", ("état", "etat")), ("aide", ("aide", "help")),
+                        ("start", ("start", "reprendre")), ("stop", ("stop", "pause"))):
+        if any(w in t for w in words):
+            return name
+    return None
+
+
+def hm(ts: float, seconds: bool = False) -> str:
+    """Heure locale de la machine qui fait tourner le robot."""
+    return datetime.fromtimestamp(ts).astimezone().strftime("%H:%M:%S" if seconds else "%H:%M")
+
+
+def pct(x: float, digits: int = 1) -> str:
+    """0.503 -> 50,3 %"""
+    return f"{100 * x:.{digits}f}".replace(".", ",") + " %"
+
+
+def side(direction: str) -> str:
+    return "BUY ⬆️" if direction == "CALL" else "SELL ⬇️"
+
+
+def _dot(direction: str) -> str:
+    return "🟢" if direction == "CALL" else "🔴"
+
+
+def name(asset: str) -> str:
+    return pair_name(asset) + (" OTC" if asset.endswith("_otc") else "")
+
+
+# --- Signal -------------------------------------------------------------------------------------------------
+
+def timer_line(timing, now: float) -> str:
+    left = int(timing.deadline - now)
+    if left <= 0:
+        return Html("⌛ <b>TROP TARD</b> : n'entre plus")
+    return Html(f"⏱ <b>ENTRE MAINTENANT</b> : encore {left} s")
+
+
+def signal(asset: str, sig, tf: int, stake_pct: float, scores: Sequence, timing, now: float,
+           payout: Optional[int] = None) -> str:
+    rates = [f"{esc(sid)} {pct(sc.winrate)}" if sc else esc(sid) for sid, sc in zip(sig.setups, scores)]
+    known = any(scores)
+    lines = [f"{_dot(sig.direction)} <b>{side(sig.direction)}  {esc(name(asset))}</b>",
+             timer_line(timing, now), "",
+             f"🕐 {hm(timing.entry_start)} → {hm(timing.expiry)} ({tf // 60} min)"
+             + (f"  ·  💰 Gain {payout} %" if payout else ""),
+             f"🎯 {'Réussite passée' if known else 'Setup'} : {', '.join(rates)}",
+             f"💵 Mise : {stake_pct:g} % du capital"]
+    if not known:
+        lines.append("⚠️ Réussite non validée : reste sur le démo")
+    else:
+        need = 1 / (1 + (payout or 85) / 100)  # taux à partir duquel on gagne de l'argent avec ce gain
+        if max(sc.winrate for sc in scores if sc) <= need:
+            lines.append(f"⚠️ Il faut plus de {pct(need)} pour gagner : reste sur le démo")
+    return Html("\n".join(lines))
+
+
+def prealert(asset: str, direction: str, entry_ts: int, state: str = "") -> str:
+    """state : "" (en attente), ok (confirmé), ko (annulé), autre (confirmé mais un meilleur signal est parti)."""
+    head = f"{side(direction)}  {esc(name(asset))}"
+    if state == "ok":
+        return Html(f"✅ <b>CONFIRMÉ</b> : {head}")
+    if state == "ko":
+        return Html(f"✖️ <b>ANNULÉ</b> : {head}. N'entre pas.")
+    if state == "autre":
+        return Html(f"➖ <b>LAISSE PASSER</b> : {head}. Ce signal n'est pas retenu.")
+    return Html(f"⏳ <b>PRÉPARE-TOI : {head}</b>\n"
+                f"Entrée possible à {hm(entry_ts)}. Attends « ENTRE MAINTENANT ».")
+
+
+# --- Résultats et bilans ------------------------------------------------------------------------------------
+
+def new_tally(now: float) -> dict:
+    """Compteur des signaux envoyés dans Telegram (et eux seulement)."""
+    return {"since": now, "w": 0, "l": 0, "e": 0}
+
+
+def tally_add(tally: dict, r: int) -> None:
+    tally["w" if r > 0 else "l" if r < 0 else "e"] += 1
+
+
+def _score(tally: dict) -> str:
+    equal = f" · {tally['e']} égalité{'s' if tally['e'] > 1 else ''}" if tally["e"] else ""
+    return f"{tally['w']} ✅ · {tally['l']} ❌{equal}"
+
+
+def results(rows: Sequence[Tuple[str, str, int]], tally: dict, stop_line: str = "") -> str:
+    lines = []
+    for asset, direction, r in rows:
+        label = "✅ <b>GAGNÉ</b>" if r > 0 else "❌ <b>PERDU</b>" if r < 0 else "➖ <b>ÉGALITÉ</b>"
+        lines.append(f"{label}  {side(direction)}  {esc(name(asset))}")
+    lines.append(f"Depuis {hm(tally['since'])} : {_score(tally)}")
+    return Html("\n".join(lines + ([esc(stop_line)] if stop_line else [])))
+
+
+def hourly(hour: dict, risk) -> str:
+    def best(book: Dict[str, list], label, k: int = 3) -> str:
+        rows = sorted(book.items(), key=lambda kv: (-kv[1][0] / kv[1][1], -kv[1][1]))
+        rows = [f"{esc(label(n))} {w}/{t}" for n, (w, t) in rows if t >= 3][:k]
+        return ", ".join(rows) or "pas assez de trades"
+    n, w, l = hour["n"], hour["w"], hour["l"]
+    start = int(hour["key"][-2:])
+    rate = w / n if n else 0
+    filled = round(rate * 10)
+    return Html("\n".join([
+        f"📊 <b>Bilan de {start} h à {(start + 1) % 24} h : {pct(rate)}</b>",
+        f"{'🟩' * filled}{'🟥' * (10 - filled)}",
+        f"{w} gagnés · {l} perdus · {n - w - l} égalités", "",
+        f"💱 Paires : {best(hour['assets'], pair_name)}",
+        f"🎯 Setups : {best(hour['setups'], str)}",
+        f"📅 Total du jour : {risk.wins} gagnés, {risk.losses} perdus ({risk.pnl_pct:+.1f} %)".replace(".", ","), "",
+        "<i>Tous les signaux analysés, envoyés ou non. Il faut plus de 54 % pour gagner (gain de 85 %).</i>"]))
+
+
+def report(tally: dict, risk, hourly_mode: bool) -> str:
+    done = tally["w"] + tally["l"] + tally["e"]
+    lines = [f"📊 <b>Signaux reçus depuis {hm(tally['since'])}</b>"]
+    if done:
+        lines += [_score(tally), f"Réussite : <b>{pct(tally['w'] / done)}</b>"]
+    else:
+        lines.append("Aucun signal terminé pour l'instant.")
+    if hourly_mode and risk.wins + risk.losses:
+        n = risk.wins + risk.losses
+        lines += ["", f"Tous les signaux analysés, envoyés ou non : {risk.wins} gagnés sur {n} ({pct(risk.wins / n)})"]
+    return Html("\n".join(lines))
+
+
+# --- Démarrage, état, aide ----------------------------------------------------------------------------------
+
+def _state(on: bool) -> str:
+    return "🟢 <b>Signaux activés</b>" if on else "⏸ <b>Signaux coupés</b>"
+
+
+def switched(on: bool) -> str:
+    if on:
+        return Html(f"{_state(True)}\nTu recevras les prochains signaux.")
+    return Html(f"{_state(False)}\nLe bilan de chaque heure continue. Appuie sur Start pour reprendre.")
+
+
+def started(on: bool, setups: Sequence[str], version: str) -> str:
+    return Html(f"🤖 <b>Robot en ligne</b>\n{_state(on)}\n🎯 Setups de cette heure : {esc(', '.join(setups))}\n"
+                f"⚠️ Rien n'est encore validé : reste sur le démo.\n<i>Version {esc(version)}</i>")
+
+
+def _hours(item: str) -> str:
+    hours, _, ids = item.partition("=")
+    start, _, end = hours.partition("-")
+    return f"{start} h à {(int(end or start) + 1) % 24} h : {esc(ids.replace(',', ', '))}"
+
+
+def status(on: bool, setups: Sequence[str], payouts: Sequence[Tuple[str, Optional[int]]], schedule: Sequence[str],
+           last_ok_s: float, version: str, min_payout: int = 0) -> str:
+    link = "✅ Pocket Option répond" if last_ok_s < 120 else f"⚠️ Aucune bougie reçue depuis {int(last_ok_s // 60)} min"
+    lines = [_state(on), link, f"🎯 Setups de cette heure : {esc(', '.join(setups))}", "", "💱 <b>Paires et gain actuel</b>"]
+    for a, p in payouts:
+        blocked = min_payout and (p or 0) <= min_payout
+        lines.append(f"{'⏸' if blocked else '✅'} {esc(name(a))} : {f'{p} %' if p else 'inconnu'}")
+    if min_payout:
+        lines.append(f"<i>Signaux envoyés seulement au-dessus de {min_payout} %.</i>")
+    if schedule:
+        lines += ["", "<blockquote expandable>🗓 <b>Setups selon l'heure</b>\n" + "\n".join(map(_hours, schedule))
+                  + "</blockquote>"]
+    return Html("\n".join(lines + ["", f"<i>Version {esc(version)}</i>"]))
+
+
+def help_text(entry_window: int) -> str:
+    steps: List[str] = [
+        "❓ <b>Comment utiliser le robot</b>", "",
+        "1. ⏳ <b>PRÉPARE-TOI</b> : ouvre la paire sur Pocket Option, n'entre pas encore.",
+        f"2. ⏱ <b>ENTRE MAINTENANT</b> : tu as {entry_window} s pour entrer, expiration 1 min.",
+        "3. ✖️ <b>ANNULÉ</b> ou ⌛ <b>TROP TARD</b> : laisse passer.",
+        "4. ✅ ou ❌ : le résultat arrive à la fin du trade.", "",
+        "<b>BUY ⬆️</b> : le prix doit monter. <b>SELL ⬇️</b> : le prix doit descendre.", "",
+        "<b>Les boutons</b>",
+        f"{START} : recevoir les signaux", f"{STOP} : les couper", f"{REPORT} : tes résultats",
+        f"{STATUS} : paires, gains et setups du moment", "",
+        "⚠️ La réussite n'est pas encore validée : reste sur le compte démo."]
+    return Html("\n".join(steps))

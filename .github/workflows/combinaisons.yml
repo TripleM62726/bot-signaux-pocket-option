@@ -1,0 +1,48 @@
+name: Combinaisons indicateurs
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/combinaisons.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt numpy
+      - name: Récupérer les trois mois déjà téléchargés
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in historique-otc ancien-historique-otc; do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=$n" \
+              --jq '[.artifacts[] | select(.expired|not)] | sort_by(.created_at) | last | .id')
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+            mkdir -p "$n"; unzip -oq a.zip -d "$n"
+          done
+      - name: Télécharger trois mois plus anciens, jamais utilisés (lecture seule)
+        env:
+          PO_SSID: ${{ secrets.PO_SSID }}
+          PO_UID: ${{ secrets.PO_UID }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m pobot.historique --jours 88 --fin 2026-09-26T20:00 --out ete
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: ete-historique-otc
+          path: ete/
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Recherche et contrôle
+        run: python -m pobot.analyse_combinaisons ancien-historique-otc,historique-otc ete

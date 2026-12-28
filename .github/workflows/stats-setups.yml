@@ -2,9 +2,6 @@ name: Stats des setups
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/stats-setups.yml"]
 
 permissions:
   contents: read

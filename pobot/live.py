@@ -244,6 +244,7 @@ async def run(args) -> None:
     stop_announced = False
     sent_ids: set = set()
     pause = {"until": 0.0}
+    payout_missing = {"n": 0, "alerted": False}
     control = {"on": True}
 
     async def commands() -> None:
@@ -289,8 +290,18 @@ async def run(args) -> None:
         if not args.hourly:
             return True
         allowed = setups_now()
-        return bool(allowed) and control["on"] and asset in (args.send_assets or args.assets) \
-            and any(sid in allowed for sid in sig.setups)
+        if not (allowed and control["on"] and asset in (args.send_assets or args.assets)
+                and any(sid in allowed for sid in sig.setups)):
+            return False
+        if args.min_payout:
+            # Seulement si le payout de la paire est connu et STRICTEMENT au-dessus du minimum (demande de Mike, 28/12)
+            p = feed.payout(asset)
+            if p is None:
+                payout_missing["n"] += 1
+                return False
+            if p <= args.min_payout:
+                return False
+        return True
 
     def setups_now() -> List[str]:
         """Setups envoyés à l'heure actuelle (heure locale du robot = Haïti) : --schedule s'il couvre l'heure,
@@ -346,6 +357,7 @@ async def run(args) -> None:
                                   f"les setups {', '.join(args.send_setups)} sur "
                                   f"{', '.join(x.replace('_otc', '') for x in (args.send_assets or args.assets))}. "
                                   f"Bilan de tous les signaux chaque heure. ⚠️ Rien n'est encore validé : reste sur le démo.\n"
+                                  + (f"Seulement si le payout de la paire dépasse {args.min_payout} %.\n" if args.min_payout else "")
                                   + (f"Setups selon l'heure : {' · '.join(args.schedule)} (sinon {', '.join(args.send_setups)})\n" if args.schedule else "") +
                                   f"Envoi des signaux : {'ACTIVÉ (⏸ Stop pour couper)' if control['on'] else 'COUPÉ (▶️ Start pour lancer)'}")
             else:
@@ -406,7 +418,12 @@ async def run(args) -> None:
                 health["alerted"] = True
                 bg_send(notifier, f"⚠️ PANNE : plus aucune bougie reçue depuis {int(silent // 60)} min. "
                                   f"Le robot essaie de se reconnecter.")
-            elif silent < 120 and health["alerted"]:
+            if args.min_payout and payout_missing["n"] >= 5 and not payout_missing["alerted"] \
+                    and not any(feed.payout(a) for a in (args.send_assets or args.assets)):
+                payout_missing["alerted"] = True
+                bg_send(notifier, "⚠️ Le robot n'arrive pas à lire les payouts de Pocket Option : les signaux "
+                                  f"ne sont pas envoyés (filtre à plus de {args.min_payout} %). Le bilan de chaque heure continue.")
+            if silent < 120 and health["alerted"]:
                 health["alerted"] = False
                 bg_send(notifier, "✅ Rétabli : les bougies arrivent de nouveau.")
 
@@ -586,6 +603,8 @@ def main() -> None:
                     help="Avec --send-setups : paires concernées (toutes si vide)")
     ap.add_argument("--schedule", nargs="*", default=[],
                     help="Setups envoyés selon l'heure locale, ex. 0-5=R10,R25 12-17=R6 (sinon --send-setups)")
+    ap.add_argument("--min-payout", type=int, default=0,
+                    help="Mode test : n'envoyer que si le payout de la paire est STRICTEMENT au-dessus (ex. 90)")
     ap.add_argument("--pause-candles", type=int, default=1,
                     help="Mode test : bougies libres après chaque signal envoyé (1 = 1 minute)")
     ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital (0 = désactivé)")

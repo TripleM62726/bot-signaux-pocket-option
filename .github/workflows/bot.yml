@@ -80,7 +80,7 @@ jobs:
           # Pas de setup_stats.json dans le dépôt : tous les setups sont envoyés (le backtest
           # sur données Pocket Option n'a pas encore été fait).
           # timeout arrête proprement le robot avant la limite GitHub de 6 h ; code 124 = arrêt normal.
-          timeout --signal=INT 340m python -m pobot.live --timeframe 60 --daily-stop 0 --hourly --send-setups R6 R25 R10 --send-assets GBPUSD_otc AUDCAD_otc AUDCHF_otc EURJPY_otc GBPJPY_otc --pause-candles 0 --no-record --schedule 0=R11,Q10H,R1 1=R19,Q10B,Q10H 2=UG6,EMA_BUY,SR1 3=R3,Q10B,R21 4=R13,EMA_SELL,Q4 5=UG7,Q7,UG1 6=R16,R13,R26 7=Q7,R2,UG1 8=R29,Q2,UG1 9=Q25,R6,R16 10=UG7,UG1,R19 11=Q2,R6,Q7 12=Q23,R9,R15 13=R12,Q8,Q25 14=Q23,R29,SR2 15=Q15,UG1,EMA_SELL 16=Q4,R26,SR1 17=R4,R1,R26 18=R12,R10,R26 19=Q7,R25,R12 20=UG9,R1,R9 21=R16,R25,R19 22=R25,R2,R20 23=SR1,R16,UG1 || [ $? -eq 124 ]
+          timeout --signal=INT 340m python -m pobot.live --timeframe 60 --daily-stop 0 --hourly --send-setups R6 R25 R10 --send-assets GBPUSD_otc AUDCAD_otc AUDCHF_otc EURJPY_otc GBPJPY_otc --pause-candles 0 --min-payout 90 --no-record --schedule 0=R11,Q10H,R1 1=R19,Q10B,Q10H 2=UG6,EMA_BUY,SR1 3=R3,Q10B,R21 4=R13,EMA_SELL,Q4 5=UG7,Q7,UG1 6=R16,R13,R26 7=Q7,R2,UG1 8=R29,Q2,UG1 9=Q25,R6,R16 10=UG7,UG1,R19 11=Q2,R6,Q7 12=Q23,R9,R15 13=R12,Q8,Q25 14=Q23,R29,SR2 15=Q15,UG1,EMA_SELL 16=Q4,R26,SR1 17=R4,R1,R26 18=R12,R10,R26 19=Q7,R25,R12 20=UG9,R1,R9 21=R16,R25,R19 22=R25,R2,R20 23=SR1,R16,UG1 || [ $? -eq 124 ]
 
       - name: Alerte Telegram si le robot s'est arrêté anormalement
         # failure() : plantage, session refusée, machine arrêtée... Pas lors d'une relance normale

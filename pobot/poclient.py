@@ -246,6 +246,8 @@ class PocketOptionClient:
                 self.payouts[a[1]] = int(a[5])
                 n += 1
         if n:
+            if time.time() - self.payouts_at > 1800:
+                self.log(f"Payouts lus pour {n} actifs")
             self.payouts_at = time.time()
 
     def _dispatch(self, event: str, data: Any) -> None:

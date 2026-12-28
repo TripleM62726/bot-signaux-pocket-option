@@ -21,7 +21,7 @@ from .engine import blocked_reason, combine, detect
 from .patterns import SETUPS
 
 WINDOW = 400
-MIN_TRADES = 200  # en dessous, le taux par paire est trop incertain : le robot affiche alors le taux global
+MIN_TRADES = 500  # en dessous, le taux par paire est trop incertain : le robot affiche alors le taux global
 BREAK_EVEN = 1 / 1.85
 SCAN, SCAN_STRICT = "_signaux", "_signaux_sans_SEQ"
 

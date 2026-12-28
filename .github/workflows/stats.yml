@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ["claude/**"]
-    paths: ["pobot/patterns.py", "pobot/engine.py", "pobot/stats_documents.py", ".github/workflows/stats.yml"]
+    paths: ["pobot/stats_documents.py", ".github/workflows/stats.yml"]
 
 permissions:
   contents: read

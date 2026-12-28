@@ -133,7 +133,7 @@ passages ambigus sont notées dans le code. Aucun setup QUOTEX n'est encore vali
 certains contredisent les autres : dans ce cas, le robot n'envoie rien.
 
 `setup_stats.json` (taux affichés dans les signaux) se recalcule avec `python -m pobot.stats_documents`, lancé par
-le workflow « Taux par setup » dès que les détecteurs changent sur une branche.
+le workflow « Taux par setup » à la main, ou quand ce script change sur une branche : à relancer après toute modification des détecteurs.
 
 ## Tests
 

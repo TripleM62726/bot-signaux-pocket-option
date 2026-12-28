@@ -115,6 +115,9 @@ def test_timer_and_countdown():
     known = lambda w: ui.signal("EURUSD_otc", sig, 60, 1, [SetupScore("R3", w, 900, "marché", True)], t, now, payout=92)
     assert "R3 50,3 %" in known(.503) and "plus de 52,1 %" in known(.503) and "démo" not in known(.56)
 
+    few = ui.signal("EURUSD_otc", sig, 60, 1, [SetupScore("R18", .564, 234, "global", False)], t, now, payout=92)
+    assert "Trop peu de trades" in few
+
     class FakeNotifier:
         def __init__(self):
             self.edits = []

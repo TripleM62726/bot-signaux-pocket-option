@@ -191,7 +191,7 @@ async def run(args) -> None:
     pause = {"until": 0.0}
     health = {"last_ok": time.time(), "alerted": False}
     payout_missing = {"n": 0, "alerted": False}
-    control = {"on": True, "mode": "normal", "assets": list(args.send_assets or args.assets)}
+    control = {"on": True, "mode": "normal", "tf": args.timeframe, "assets": list(args.send_assets or args.assets)}
     tally = ui.new_tally(time.time())  # résultats des signaux envoyés (et eux seuls)
 
     async def commands() -> None:
@@ -206,6 +206,8 @@ async def run(args) -> None:
                 if cb:
                     if str(cb.get("data", "")).startswith("mode:"):
                         await on_mode_button(cb)
+                    elif str(cb.get("data", "")).startswith("tf:"):
+                        await on_period_button(cb)
                     else:
                         await on_pair_button(cb)
                     continue
@@ -214,6 +216,10 @@ async def run(args) -> None:
                     continue
                 act = ui.action(msg.get("text"))
                 if act is None:
+                    continue
+                if act == "duree":
+                    text, markup = ui.periods_menu(control["tf"])
+                    await asyncio.to_thread(notifier.send_inline, text, markup)
                     continue
                 if act == "modes":
                     text, markup = ui.modes_menu(control["mode"])
@@ -255,6 +261,24 @@ async def run(args) -> None:
                                 msg.get("message_id"), markup)
         await asyncio.to_thread(notifier.send_keyboard, ui.mode_switched(name))
 
+    async def on_period_button(cb: dict) -> None:
+        """Choix de la durée 1, 3 ou 5 min (seulement depuis TA discussion) ; appliquée à la bougie suivante."""
+        msg = cb.get("message") or {}
+        value = str(cb.get("data", ""))[3:]
+        if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id) or not value.isdigit() \
+                or int(value) not in ui.PERIODS:
+            return
+        control["tf"] = int(value)
+        try:
+            recorder.add_period(control["tf"])
+        except OSError:
+            pass
+        print(f"Durée choisie : {control['tf']} s", flush=True)
+        _, markup = ui.periods_menu(control["tf"])
+        await asyncio.to_thread(notifier.answer_button, cb["id"], f"Durée {ui.PERIODS[control['tf']]}",
+                                msg.get("message_id"), markup)
+        await asyncio.to_thread(notifier.send_keyboard, ui.period_switched(control["tf"]))
+
     async def on_pair_button(cb: dict) -> None:
         """Bouton d'une paire dans la liste : l'ajoute ou la retire (seulement depuis TA discussion)."""
         msg = cb.get("message") or {}
@@ -287,7 +311,7 @@ async def run(args) -> None:
             return ui.report(tally, risk, args.hourly)
         if act == "etat":
             return ui.status(control["on"], shown_setups(), [(a, feed.payout(a)) for a in control["assets"]],
-                             args.schedule, time.time() - health["last_ok"], __version__, args.min_payout)
+                             args.schedule, time.time() - health["last_ok"], __version__, args.min_payout, control["tf"])
         return ui.help_text(args.entry_window)
 
 
@@ -396,6 +420,9 @@ async def run(args) -> None:
         args.no_export = True
     control["on"] = recorder.last_state(default=True)
     control["mode"] = recorder.last_mode() if recorder.last_mode() in ui.MODE_BUTTONS else "normal"
+    saved_tf = recorder.last_period(args.timeframe)
+    control["tf"] = saved_tf if saved_tf in ui.PERIODS or saved_tf == args.timeframe else args.timeframe
+    tf = control["tf"]
     saved_pairs = [a for a in (recorder.last_pairs() or []) if a in args.assets]
     if saved_pairs:
         control["assets"] = saved_pairs
@@ -424,7 +451,7 @@ async def run(args) -> None:
         loop = asyncio.get_running_loop()
         loop.run_in_executor(None, notifier.set_menu)
         # Sans sonnerie : le robot se relance tout seul plusieurs fois par jour
-        loop.run_in_executor(None, notifier.send_keyboard, ui.started(control["on"], shown_setups(), __version__), True)
+        loop.run_in_executor(None, notifier.send_keyboard, ui.started(control["on"], shown_setups(), __version__, tf), True)
     elif args.hourly:
         bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
     elif not book.loaded:
@@ -494,7 +521,7 @@ async def run(args) -> None:
         while True:
             await asyncio.sleep(30)
             silent = time.time() - health["last_ok"]
-            if silent > 300 and not health["alerted"]:
+            if silent > max(300, 2 * tf + 60) and not health["alerted"]:
                 health["alerted"] = True
                 bg_send(notifier, f"⚠️ PANNE : plus aucune bougie reçue depuis {int(silent // 60)} min. "
                                   f"Le robot essaie de se reconnecter.")
@@ -503,13 +530,20 @@ async def run(args) -> None:
                 payout_missing["alerted"] = True
                 bg_send(notifier, "⚠️ Le robot n'arrive pas à lire les payouts de Pocket Option : les signaux "
                                   f"ne sont pas envoyés (filtre à plus de {args.min_payout} %). Le bilan de chaque heure continue.")
-            if silent < 120 and health["alerted"]:
+            if silent < tf + 60 and health["alerted"]:
                 health["alerted"] = False
                 bg_send(notifier, "✅ Rétabli : les bougies arrivent de nouveau.")
 
     keep(asyncio.create_task(watchdog()))
     try:
         while True:
+            if control["tf"] != tf:
+                # Nouvelle durée : les signaux en cours (ancienne durée) ne sont plus suivis
+                tf = control["tf"]
+                pending.clear()
+                prealerts.clear()
+                pause["until"] = 0.0
+                print(f"Durée appliquée : bougies et expiration de {tf // 60} min", flush=True)
             now = time.time()
             next_close = (int(now) // tf + 1) * tf
             if args.prealert and (not args.hourly or args.send_setups) and next_close - now > args.prealert + 3 and not risk.stopped:

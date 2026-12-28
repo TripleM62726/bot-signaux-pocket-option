@@ -30,8 +30,10 @@ MODES_BTN = "🎛 Modes"
 # un texte dans MODE_INFO et une règle dans mode_ok() (live.py).
 MODE_BUTTONS = {"normal": "⭐ Normal", "q3": "🔹 Q3", "r10": "🧪 R10", "r3": "📈 R3 réel", "ict": "🏦 ICT-SMC"}
 COMBO, R3 = MODE_BUTTONS["r10"], MODE_BUTTONS["r3"]
+PERIOD_BTN = "⏱ Durée"
+PERIODS = {60: "1 min", 180: "3 min", 300: "5 min"}  # durée des bougies analysées = durée d'expiration
 KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}],
-                         [{"text": MODES_BTN}, {"text": PAIRS}],
+                         [{"text": MODES_BTN}, {"text": PERIOD_BTN}, {"text": PAIRS}],
                          [{"text": REPORT}, {"text": STATUS}, {"text": HELP}]],
             "resize_keyboard": True, "is_persistent": True}
 COMMANDS = [("start", "Recevoir les signaux"), ("stop", "Couper les signaux"), ("bilan", "Mes résultats"),
@@ -42,7 +44,7 @@ COMMANDS = [("start", "Recevoir les signaux"), ("stop", "Couper les signaux"), (
 def action(text: str) -> Optional[str]:
     """Bouton appuyé ou commande tapée -> start, stop, bilan, etat, aide (None si autre chose)."""
     t = (text or "").lower()
-    for name, words in (("modes", ("mode",)), ("bilan", ("bilan",)), ("etat", ("état", "etat")), ("aide", ("aide", "help")),
+    for name, words in (("modes", ("mode",)), ("duree", ("durée", "duree", "période", "periode")), ("bilan", ("bilan",)), ("etat", ("état", "etat")), ("aide", ("aide", "help")),
                         ("paires", ("paire",)),
                         ("start", ("start", "reprendre")), ("stop", ("stop", "pause"))):
         if any(w in t for w in words):
@@ -182,8 +184,26 @@ def switched(on: bool) -> str:
     return Html(f"{_state(False)}\nLe bilan de chaque heure continue. Appuie sur Start pour reprendre.")
 
 
-def started(on: bool, setups: Sequence[str], version: str) -> str:
-    return Html(f"🤖 <b>Robot en ligne</b>\n{_state(on)}\n🎯 Setups de cette heure : {esc(', '.join(setups))}\n"
+def periods_menu(current: int):
+    """Message + boutons pour choisir la durée (bougies et expiration)."""
+    rows = [[{"text": ("● " if tf == current else "○ ") + label, "callback_data": f"tf:{tf}"} for tf, label in PERIODS.items()]]
+    return Html(f"⏱ <b>Durée actuelle : {PERIODS.get(current, f'{current // 60} min')}</b>\n"
+                "Bougies analysées et expiration du trade. Appuie pour changer."), {"inline_keyboard": rows}
+
+
+def period_switched(tf: int) -> str:
+    label = PERIODS.get(tf, f"{tf // 60} min")
+    text = f"⏱ <b>Durée : {label}</b>\nLe robot lit des bougies de {label} et chaque signal expire après {label}."
+    if tf != 60:
+        text += ("\n⚠️ Les taux affichés et les setups de chaque heure ont été calculés en 1 min. "
+                 "Sur 3 mois OTC, les setups font 49,9 à 50,1 % quelle que soit la durée. Reste sur le démo."
+                 "\n<i>Le 1er signal peut attendre quelques minutes, le temps de charger l'historique.</i>")
+    return Html(text)
+
+
+def started(on: bool, setups: Sequence[str], version: str, tf: int = 60) -> str:
+    return Html(f"🤖 <b>Robot en ligne</b>\n{_state(on)}\n⏱ Durée : {PERIODS.get(tf, f'{tf // 60} min')}\n"
+                f"🎯 Setups de cette heure : {esc(', '.join(setups))}\n"
                 f"⚠️ Rien n'est encore validé : reste sur le démo.\n<i>Version {esc(version)}</i>")
 
 
@@ -194,9 +214,9 @@ def _hours(item: str) -> str:
 
 
 def status(on: bool, setups: Sequence[str], payouts: Sequence[Tuple[str, Optional[int]]], schedule: Sequence[str],
-           last_ok_s: float, version: str, min_payout: int = 0) -> str:
+           last_ok_s: float, version: str, min_payout: int = 0, tf: int = 60) -> str:
     link = "✅ Pocket Option répond" if last_ok_s < 120 else f"⚠️ Aucune bougie reçue depuis {int(last_ok_s // 60)} min"
-    lines = [_state(on), link, f"🎯 Setups de cette heure : {esc(', '.join(setups))}", "", "💱 <b>Paires et gain actuel</b>"]
+    lines = [_state(on), link, f"⏱ Durée : {PERIODS.get(tf, f'{tf // 60} min')}", f"🎯 Setups de cette heure : {esc(', '.join(setups))}", "", "💱 <b>Paires et gain actuel</b>"]
     for a, p in payouts:
         blocked = min_payout and (p or 0) <= min_payout
         lines.append(f"{'⏸' if blocked else '✅'} {esc(name(a))} : {f'{p} %' if p else 'inconnu'}")

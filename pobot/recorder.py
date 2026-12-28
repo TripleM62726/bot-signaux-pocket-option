@@ -154,6 +154,25 @@ class Recorder:
         last = sorted(rows, key=lambda r: r[0])[-1][1] if rows else "normal"
         return "normal" if last in ("heures", "") or "+" in last else last
 
+    def add_period(self, tf: int) -> None:
+        """Durée choisie (bougies et expiration, en secondes), gardée entre les relances."""
+        path = os.path.join(self.folder, "journal_periode.csv")
+        header = not os.path.exists(path)
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if header:
+                w.writerow(["date_utc", "secondes"])
+            w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), int(tf)])
+
+    def last_period(self, default: int = 60) -> int:
+        path = os.path.join(self.folder, "journal_periode.csv")
+        try:
+            with open(path, newline="", encoding="utf-8") as f:
+                rows = [r for r in csv.reader(f) if len(r) == 2 and r[0][:2] == "20" and r[1].isdigit()]
+        except OSError:
+            return default
+        return int(sorted(rows, key=lambda r: r[0])[-1][1]) if rows else default
+
     def last_state(self, default: bool = True) -> bool:
         path = os.path.join(self.folder, "journal_envoi.csv")
         try:

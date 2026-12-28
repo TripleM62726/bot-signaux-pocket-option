@@ -156,13 +156,12 @@ def hourly_report(hour: dict, risk: "DayRisk") -> str:
     n, w, l = hour["n"], hour["w"], hour["l"]
     start = hour["key"][-2:]
     return "\n".join([
-        f"📊 Bilan de {start} h à {(int(start) + 1) % 24} h (collecte, aucun signal envoyé)",
+        f"📊 Bilan de {start} h à {(int(start) + 1) % 24} h (tous les signaux analysés, envoyés ou non)",
         f"Signaux : {n} · Gagnés {w} · Perdus {l} · Égalités {n - w - l}",
         f"Réussite : {f'{100 * w / n:.1f}'.replace('.', ',')} % (il faut plus de 54 % pour gagner avec un gain de 85 %)",
         f"Meilleures paires : {best(hour['assets'])}",
         f"Meilleurs setups : {best(hour['setups'])}",
         f"Bilan du jour (mise virtuelle 1 %) : {risk.pnl_pct:+.1f} % ({risk.wins} G / {risk.losses} P)",
-        "Bougies des 15 paires enregistrées pour le backtest.",
     ])
 
 
@@ -296,6 +295,13 @@ async def run(args) -> None:
     pending: List[Pending] = []
     os.makedirs("signals", exist_ok=True)
     recorder = Recorder(args.record_dir, tf)
+    if args.no_record:
+        # Collecte arrêtée (demande de Mike, 28/12) : plus rien n'est écrit, sauf l'état des boutons Start / Stop.
+        # Les signaux et le bilan horaire n'en ont pas besoin (bougies gardées en mémoire).
+        recorder.add_candles = lambda *a, **k: 0
+        recorder.add_result = lambda *a, **k: None
+        recorder.add_prealert = lambda *a, **k: None
+        args.no_export = True
     control["on"] = recorder.last_state(default=True)
     if args.hourly and args.send_setups:
         keep(asyncio.create_task(commands()))
@@ -569,6 +575,8 @@ def main() -> None:
     ap.add_argument("--prealert", type=int, default=20,
                     help="Secondes avant la clôture pour la pré-alerte « Prépare-toi » (0 = désactivée)")
     ap.add_argument("--record-dir", default="enregistrements", help="Dossier des bougies et résultats enregistrés")
+    ap.add_argument("--no-record", action="store_true",
+                    help="Ne plus enregistrer bougies et signaux (ni archive quotidienne)")
     ap.add_argument("--no-export", action="store_true", help="Ne pas envoyer l'archive quotidienne sur Telegram")
     args = ap.parse_args()
     try:

@@ -2,9 +2,6 @@ name: Historique OTC ancien
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/historique-ancien.yml"]
 
 permissions:
   contents: read

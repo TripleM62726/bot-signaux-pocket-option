@@ -2,9 +2,6 @@ name: Confluence OTC
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/confluence.yml", "pobot/analyse_confluence.py"]
 
 permissions:
   contents: read

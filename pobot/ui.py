@@ -28,7 +28,7 @@ START, STOP, REPORT, STATUS, HELP, PAIRS = "▶️ Start", "⏸ Stop", "📊 Bil
 MODES_BTN = "🎛 Modes"
 # Modes de stratégie : UN SEUL actif à la fois, « normal » par défaut. Pour en ajouter un : une entrée ici,
 # un texte dans MODE_INFO et une règle dans mode_ok() (live.py).
-MODE_BUTTONS = {"normal": "⭐ Normal", "q3": "🔹 Q3", "r10": "🧪 R10", "r3": "📈 R3 réel", "ict": "🏦 ICT-SMC"}
+MODE_BUTTONS = {"normal": "⭐ Normal", "q3": "🔹 Q3", "r10": "🧪 R10", "r3": "📈 R3 réel", "ict": "🏦 ICT-SMC", "tous": "🌐 Tous les setups"}
 COMBO, R3 = MODE_BUTTONS["r10"], MODE_BUTTONS["r3"]
 PERIOD_BTN = "⏱ Durée"
 PERIODS = {60: "1 min", 180: "3 min", 300: "5 min"}  # durée des bougies analysées = durée d'expiration
@@ -274,6 +274,10 @@ def evening(rows: Sequence[dict], day: str) -> str:
 
 
 MODE_INFO = {
+    "tous": ("🌐 <b>Mode Tous les setups</b>",
+             "Tous les setups du robot (ICT-SMC compris), à toute heure, sur tes paires OTC cochées. "
+             "Le filtre de gain et la règle d'un seul signal par bougie (le mieux classé) restent.\n"
+             "⚠️ Non validé : environ 50 % sur 3 mois OTC. Beaucoup plus de signaux. Reste sur le démo."),
     "normal": ("⭐ <b>Mode Normal</b>",
                "Les 3 meilleurs setups de chaque heure (tableau sur 3 mois OTC), sur tes paires cochées.\n"
                "⚠️ Non validé : 50,1 % sur les semaines de contrôle. Reste sur le démo."),

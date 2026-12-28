@@ -368,6 +368,9 @@ async def run(args) -> None:
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "r3":  # R3 sur le forex réel, gain de 90 % ou plus
             return r3_real(asset, sig.setups, sig.direction, cs, tf) and payout_ok(asset, R3_MIN_PAYOUT, strict=False)
+        if name == "tous":  # tous les setups sans exception, sur les paires OTC cochées, filtre de gain habituel
+            return asset in control["assets"] \
+                and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "ict":  # ICT-SMC (pobot/ict.py), sur les paires OTC cochées, filtre de gain habituel
             return asset in control["assets"] and ICT in sig.setups \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
@@ -375,7 +378,7 @@ async def run(args) -> None:
 
     def detect(asset: str, cs, ctx) -> Optional[Signal]:
         """Signal de la bougie : celui d'ICT-SMC d'abord quand ce mode est actif, sinon celui des setups."""
-        if control["mode"] == "ict" and asset in args.assets:
+        if control["mode"] in ("ict", "tous") and asset in args.assets:
             sig = ict_signal(cs)
             if sig:
                 return sig
@@ -392,7 +395,7 @@ async def run(args) -> None:
     def enabled_for(asset: str):
         if asset in R3_ASSETS and asset not in args.assets:
             return ["R3"]  # R3 jugé seul, comme dans le test (un setup opposé ne doit pas l'annuler)
-        return None if args.all_setups else book.enabled(asset)
+        return None if args.all_setups or control["mode"] == "tous" else book.enabled(asset)
 
     def setups_now() -> List[str]:
         """Setups envoyés à l'heure actuelle (heure locale du robot = Haïti) : --schedule s'il couvre l'heure,
@@ -465,6 +468,7 @@ async def run(args) -> None:
           flush=True)
     async def prealert_scan(close_ts: int) -> None:
         """Quelques secondes avant la clôture : analyse la bougie en cours comme si elle était finie."""
+        found = []
         for asset in scan_assets():
             if time.time() < retry_at.get(asset, 0) or time.time() > close_ts - 2:
                 continue
@@ -480,6 +484,9 @@ async def run(args) -> None:
             sig = detect(asset, upto, build_context(upto, settings))
             if not sig or not selected(asset, sig, upto) or (args.hourly and close_ts < pause["until"]):
                 continue
+            found.append((asset, sig))
+        # Un seul signal part par bougie : 2 pré-alertes au plus (les mieux classées), pour ne pas inonder Telegram
+        for asset, sig in sorted(found, key=lambda x: rank(*x))[:2 if args.hourly else len(found)]:
             task = keep(asyncio.create_task(asyncio.to_thread(
                 notifier.send, ui.prealert(asset, sig.direction, close_ts))))
             prealerts[asset] = (sig.direction, sig.ts, task)

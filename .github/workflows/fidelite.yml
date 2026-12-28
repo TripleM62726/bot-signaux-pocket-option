@@ -1,0 +1,34 @@
+name: Fidélité aux documents
+
+# Relancer : modifier l'un de ces fichiers sur une branche, ou lancer à la main. Lecture d'artefacts seulement, aucun secret.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["pobot/analyse_fidelite.py", ".github/workflows/fidelite.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Récupérer les six mois déjà téléchargés
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in ete-historique-otc ancien-historique-otc historique-otc; do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=$n" \
+              --jq '[.artifacts[] | select(.expired|not)] | sort_by(.created_at) | last | .id')
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+            mkdir -p "$n"; unzip -oq a.zip -d "$n"; ls "$n" | wc -l
+          done
+      - name: Backtest
+        run: python -m pobot.analyse_fidelite ete-historique-otc ancien-historique-otc historique-otc

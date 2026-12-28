@@ -119,13 +119,15 @@ async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sonde", action="store_true")
     ap.add_argument("--liste", action="store_true", help="Affiche les actifs proposés et si leur historique 1 min répond")
+    ap.add_argument("--tous", metavar="ACTIFS.json", help="Télécharge tous les actifs proposés et écrit leur liste dans ce fichier")
+    ap.add_argument("--sauf", nargs="*", default=[], help="Avec --tous : actifs à ne pas télécharger")
     ap.add_argument("--assets", nargs="+", default=DEFAULT_ASSETS)
     ap.add_argument("--jours", type=int, default=30)
     ap.add_argument("--fin", help="Date de fin UTC (AAAA-MM-JJTHH:MM), maintenant par défaut")
     ap.add_argument("--out", default="historique")
     args = ap.parse_args()
     feed = PocketOptionFeed(demo=True)
-    actifs = list_assets(feed.client) if args.liste else None
+    actifs = list_assets(feed.client) if args.liste or args.tous else None
     await feed.connect()
     try:
         await feed.candles(args.assets[0], TF, count=50)  # apprend le décalage horaire du serveur
@@ -143,6 +145,11 @@ async def main() -> None:
         elif args.sonde:
             await probe(feed.client, args.assets[0])
         else:
+            if args.tous:
+                _, rows = await asyncio.wait_for(actifs, 20)
+                with open(args.tous, "w", encoding="utf-8") as f:
+                    json.dump({str(a[1]): {"nom": a[2], "type": a[3], "payout": a[5]} for a in rows}, f, ensure_ascii=False)
+                args.assets = [str(a[1]) for a in rows if str(a[1]) not in args.sauf]
             await download_all(feed.client, args.assets, args.jours, args.out, args.fin)
     finally:
         await feed.close()

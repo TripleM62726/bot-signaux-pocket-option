@@ -44,3 +44,28 @@ def combo_ok(cs, direction: str, min_candles: int = 90) -> bool:
 
 def r10_combo(setups, direction: str, cs) -> bool:
     return "R10" in setups and direction == "PUT" and combo_ok(cs, "PUT")
+
+
+# ---------------------------------------------------------------- R3 sur le forex réel (bouton 📈 Mode R3)
+# Seule piste « tous marchés » qui tient dans le temps : 53,5 % (30/06-26/09/2026, 5 925 trades) et 53,6 %
+# (26/09-26/11, 4 184 trades), égalités exclues. Il faut au moins 52,6 % avec un gain de 90 % : marge d'environ 1 point.
+# R3 ne donne que des CALL. Jugé seul (scan avec enabled=["R3"]), sur ces 21 paires réelles, gain >= 90 %.
+R3_ASSETS = ["AUDCAD", "AUDCHF", "AUDJPY", "AUDUSD", "CADCHF", "CADJPY", "CHFJPY", "EURAUD", "EURCAD", "EURCHF",
+             "EURGBP", "EURJPY", "EURUSD", "GBPAUD", "GBPCAD", "GBPCHF", "GBPJPY", "GBPUSD", "USDCAD", "USDCHF",
+             "USDJPY"]
+R3_MIN_PAYOUT = 90
+
+
+def market_alive(cs, tf: int = 60) -> bool:
+    """Comme dans le test : écarte un marché fermé ou figé (bougie signal plate, plus de 3 bougies plates sur 30,
+    ou une bougie manquante dans les 10 dernières)."""
+    if len(cs) < 30 or cs[-1].high == cs[-1].low:
+        return False
+    if sum(1 for c in cs[-30:] if c.high == c.low) > 3:
+        return False
+    last10 = cs[-10:]
+    return all(b.ts - a.ts == tf for a, b in zip(last10, last10[1:]))
+
+
+def r3_real(asset: str, setups, direction: str, cs, tf: int = 60) -> bool:
+    return asset in R3_ASSETS and "R3" in setups and direction == "CALL" and market_alive(cs, tf)

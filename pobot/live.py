@@ -22,7 +22,7 @@ from .notify import Notifier
 from .recorder import Recorder
 from .stats import SetupScore, StatsBook
 from . import ui
-from .combos import r10_combo
+from .combos import R3_ASSETS, R3_MIN_PAYOUT, r10_combo, r3_real
 from .ui import hm, timer_line
 
 # Paires OTC uniquement (demande de l'utilisateur, 2026-12-25)
@@ -190,7 +190,7 @@ async def run(args) -> None:
     pause = {"until": 0.0}
     health = {"last_ok": time.time(), "alerted": False}
     payout_missing = {"n": 0, "alerted": False}
-    control = {"on": True, "combo": False, "assets": list(args.send_assets or args.assets)}
+    control = {"on": True, "mode": "normal", "assets": list(args.send_assets or args.assets)}
     tally = ui.new_tally(time.time())  # résultats des signaux envoyés (et eux seuls)
 
     async def commands() -> None:
@@ -203,7 +203,10 @@ async def run(args) -> None:
                 offset = up["update_id"] + 1
                 cb = up.get("callback_query")
                 if cb:
-                    await on_pair_button(cb)
+                    if str(cb.get("data", "")).startswith("mode:"):
+                        await on_mode_button(cb)
+                    else:
+                        await on_pair_button(cb)
                     continue
                 msg = up.get("message") or {}
                 if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id):
@@ -211,14 +214,9 @@ async def run(args) -> None:
                 act = ui.action(msg.get("text"))
                 if act is None:
                     continue
-                if act == "combo":
-                    control["combo"] = not control["combo"]
-                    try:
-                        recorder.add_mode(control["combo"])
-                    except OSError:
-                        pass
-                    print(f"Mode R10 {'activé' if control['combo'] else 'coupé'}", flush=True)
-                    await asyncio.to_thread(notifier.send_keyboard, ui.combo_switched(control["combo"]))
+                if act == "modes":
+                    text, markup = ui.modes_menu(control["mode"])
+                    await asyncio.to_thread(notifier.send_inline, text, markup)
                     continue
                 if act == "paires":
                     text, markup = pairs_menu()
@@ -238,6 +236,23 @@ async def run(args) -> None:
 
     def pairs_menu():
         return ui.pairs_menu(control["assets"], [(a, feed.payout(a)) for a in args.assets], args.min_payout)
+
+    async def on_mode_button(cb: dict) -> None:
+        """Choix du mode dans le menu 🎛 Modes (un seul actif ; seulement depuis TA discussion)."""
+        msg = cb.get("message") or {}
+        name = str(cb.get("data", ""))[5:]
+        if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id) or name not in ui.MODE_BUTTONS:
+            return
+        control["mode"] = name
+        try:
+            recorder.add_mode(name)
+        except OSError:
+            pass
+        print(f"Mode choisi : {name}", flush=True)
+        _, markup = ui.modes_menu(name)
+        await asyncio.to_thread(notifier.answer_button, cb["id"], f"{ui.MODE_BUTTONS[name]} activé",
+                                msg.get("message_id"), markup)
+        await asyncio.to_thread(notifier.send_keyboard, ui.mode_switched(name))
 
     async def on_pair_button(cb: dict) -> None:
         """Bouton d'une paire dans la liste : l'ajoute ou la retire (seulement depuis TA discussion)."""
@@ -276,7 +291,9 @@ async def run(args) -> None:
 
 
     def shown_setups() -> List[str]:
-        return ["🧪 mode R10 (R10 + RSI 21 + Momentum 20 + DI 14)"] if control["combo"] else setups_now()
+        if control["mode"] != "normal":
+            return [ui.MODE_BUTTONS[control["mode"]]]
+        return setups_now()
 
     def rank(asset: str, sig) -> tuple:
         """Classement des signaux de test : d'abord le meilleur setup (ordre de --send-setups, du meilleur
@@ -290,13 +307,9 @@ async def run(args) -> None:
         """Mode collecte : seuls les signaux des setups ET paires choisis partent sur Telegram."""
         if not args.hourly:
             return True
-        if control["combo"]:
-            # Mode R10 : seulement la combinaison R10 + RSI 21 + Momentum 20 + DI (bougies nécessaires)
-            if cs is None or not r10_combo(sig.setups, sig.direction, cs):
-                return False
-            allowed = ["R10"]
-        else:
-            allowed = setups_now()
+        if control["mode"] != "normal":
+            return control["on"] and mode_ok(control["mode"], asset, sig, cs)
+        allowed = setups_now()
         if not (allowed and control["on"] and asset in (control["assets"])
                 and any(sid in allowed for sid in sig.setups)):
             return False
@@ -309,6 +322,41 @@ async def run(args) -> None:
             if p <= args.min_payout:
                 return False
         return True
+
+    def payout_ok(asset: str, minimum: int, strict: bool) -> bool:
+        p = feed.payout(asset)
+        if p is None:
+            payout_missing["n"] += 1
+            return False
+        return p > minimum if strict else p >= minimum
+
+    def mode_ok(name: str, asset: str, sig, cs) -> bool:
+        """Règle du mode choisi (hors Normal). Pour ajouter un mode : une entrée ici, un bouton dans
+        ui.MODE_BUTTONS et un texte dans ui.MODE_INFO."""
+        if cs is None:
+            return False
+        if name == "q3":  # Q3 seul compte, sur les paires OTC cochées, filtre de gain habituel
+            return asset in control["assets"] and "Q3" in sig.setups \
+                and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
+        if name == "r10":  # R10 + RSI 21 + Momentum 20 + DI 14, sur les paires OTC cochées, filtre de gain habituel
+            return asset in control["assets"] and r10_combo(sig.setups, sig.direction, cs) \
+                and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
+        if name == "r3":  # R3 sur le forex réel, gain de 90 % ou plus
+            return r3_real(asset, sig.setups, sig.direction, cs, tf) and payout_ok(asset, R3_MIN_PAYOUT, strict=False)
+        return False
+
+    def scan_assets() -> List[str]:
+        """Paires lues à chaque minute : les 15 OTC, plus le forex réel quand le mode R3 est actif."""
+        # Une paire réelle n'est lue que si son gain atteint déjà 90 % : sinon aucun signal ne pourrait partir, et
+        # une paire fermée (week-end) ferait perdre plusieurs secondes aux paires OTC.
+        extra = [a for a in R3_ASSETS if a not in args.assets and (feed.payout(a) or 0) >= R3_MIN_PAYOUT] \
+            if control["mode"] == "r3" else []
+        return list(args.assets) + extra
+
+    def enabled_for(asset: str):
+        if asset in R3_ASSETS and asset not in args.assets:
+            return ["R3"]  # R3 jugé seul, comme dans le test (un setup opposé ne doit pas l'annuler)
+        return None if args.all_setups else book.enabled(asset)
 
     def setups_now() -> List[str]:
         """Setups envoyés à l'heure actuelle (heure locale du robot = Haïti) : --schedule s'il couvre l'heure,
@@ -335,7 +383,7 @@ async def run(args) -> None:
         recorder.add_prealert = lambda *a, **k: None
         args.no_export = True
     control["on"] = recorder.last_state(default=True)
-    control["combo"] = recorder.last_mode()
+    control["mode"] = recorder.last_mode() if recorder.last_mode() in ui.MODE_BUTTONS else "normal"
     saved_pairs = [a for a in (recorder.last_pairs() or []) if a in args.assets]
     if saved_pairs:
         control["assets"] = saved_pairs
@@ -378,7 +426,7 @@ async def run(args) -> None:
           flush=True)
     async def prealert_scan(close_ts: int) -> None:
         """Quelques secondes avant la clôture : analyse la bougie en cours comme si elle était finie."""
-        for asset in args.assets:
+        for asset in scan_assets():
             if time.time() < retry_at.get(asset, 0) or time.time() > close_ts - 2:
                 continue
             try:
@@ -390,7 +438,7 @@ async def run(args) -> None:
             upto = [c for c in cs if c.ts < close_ts]  # bougies finies + bougie en cours
             if len(upto) < settings.min_history + 1 or upto[-1].ts != close_ts - tf:
                 continue
-            enabled = None if args.all_setups else book.enabled(asset)
+            enabled = enabled_for(asset)
             sig = scan(upto, settings, enabled, ctx=build_context(upto, settings))
             if not sig or not selected(asset, sig, upto) or (args.hourly and close_ts < pause["until"]):
                 continue
@@ -477,7 +525,8 @@ async def run(args) -> None:
                 await asyncio.to_thread(export, f"journée du {previous_day}")
             cycle_start, ok_count, tried = time.time(), 0, 0
             # Les paires pré-alertées d'abord : leur confirmation part le plus vite possible
-            order = [a for a in args.assets if a in prealerts] + [a for a in args.assets if a not in prealerts]
+            assets_now = scan_assets()
+            order = [a for a in assets_now if a in prealerts] + [a for a in assets_now if a not in prealerts]
             results, stop_line, candidates = [], "", []
             cycles = health.get("cycles", 0) + 1
             health["cycles"] = cycles
@@ -538,7 +587,7 @@ async def run(args) -> None:
                 if risk.stopped:
                     continue
                 ctx = build_context(closed, settings)
-                enabled = None if args.all_setups else book.enabled(asset)
+                enabled = enabled_for(asset)
                 sig = scan(closed, settings, enabled, ctx=ctx)
                 pre = prealerts.pop(asset, None)
                 if pre:

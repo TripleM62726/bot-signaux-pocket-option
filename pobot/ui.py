@@ -275,7 +275,7 @@ MODE_INFO = {
     "ict": ("🏦 <b>Mode ICT-SMC</b>",
             "Un signal part seulement si tout est réuni : balayage de liquidité, forte impulsion, cassure de structure, "
             "premier retour dans la zone de correction, et au moins 3 signes de faiblesse des bougies sur 4.\n"
-            "⚠️ <b>Non validé</b> : 51,9 % sur 2 585 trades en 6 mois OTC. Il faut plus de 52,1 % avec un gain de 92 %. "
+            "⚠️ <b>Non validé</b> : 51,9 % sur 2 585 trades en 6 mois OTC (52,6 % l'été, 51,1 % l'automne). Il faut plus de 52,1 % avec un gain de 92 %. "
             "Reste sur le démo.\n"
             "<i>Environ 1 signal par jour et par paire cochée, moins avec le filtre de gain.</i>"),
 }

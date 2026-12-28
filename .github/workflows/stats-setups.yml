@@ -1,0 +1,33 @@
+name: Stats des setups
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/stats-setups.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Récupérer les trois mois déjà téléchargés
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in historique-otc ancien-historique-otc; do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=$n" \
+              --jq '[.artifacts[] | select(.expired|not)] | sort_by(.created_at) | last | .id')
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+            mkdir -p "$n"; unzip -oq a.zip -d "$n"
+          done
+      - name: Taux par setup et par paire
+        run: python -m pobot.stats_setups setup_stats.json ancien-historique-otc historique-otc

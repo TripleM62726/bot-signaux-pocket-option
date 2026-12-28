@@ -2,9 +2,6 @@ name: Horaires OTC
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/horaires.yml"]
 
 permissions:
   contents: read

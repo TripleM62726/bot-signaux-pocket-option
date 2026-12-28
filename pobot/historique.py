@@ -109,19 +109,38 @@ async def download_all(client, assets, days: int, out: str, until: str | None = 
     await asyncio.gather(*(one(a) for a in assets))
 
 
+def list_assets(client):
+    """Liste des actifs envoyée par le serveur à la connexion (updateAssets) : [(symbole, nom, type, payout, ligne brute)]."""
+    fut = client._wait_for(lambda ev, d: isinstance(d, list) and len(d) > 50 and isinstance(d[0], list) and len(d[0]) > 5)
+    return fut
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sonde", action="store_true")
+    ap.add_argument("--liste", action="store_true", help="Affiche les actifs proposés et si leur historique 1 min répond")
     ap.add_argument("--assets", nargs="+", default=DEFAULT_ASSETS)
     ap.add_argument("--jours", type=int, default=30)
     ap.add_argument("--fin", help="Date de fin UTC (AAAA-MM-JJTHH:MM), maintenant par défaut")
     ap.add_argument("--out", default="historique")
     args = ap.parse_args()
     feed = PocketOptionFeed(demo=True)
+    actifs = list_assets(feed.client) if args.liste else None
     await feed.connect()
     try:
         await feed.candles(args.assets[0], TF, count=50)  # apprend le décalage horaire du serveur
-        if args.sonde:
+        if args.liste:
+            rows = await asyncio.wait_for(actifs, 20)
+            print("ACTIFS", len(rows), "exemple", json.dumps(rows[0], ensure_ascii=False)[:600])
+            now = int(time.time() // TF * TF)
+            for a in rows:
+                out = []
+                for days in (5, 30):  # 5 jours = mardi, donc marché ouvert aussi pour les actifs réels
+                    got, data = await page(feed.client, str(a[1]), now - days * 86400 - 6 * 3600, 9000)
+                    out.append("pas de réponse" if data is None else f"{len(got)}/{sum(v[2] == v[3] for v in got.values())}")
+                    await asyncio.sleep(0.15)
+                print("ACTIF", json.dumps([str(x)[:40] for x in a[:7]] + [str(a[14])[:10] if len(a) > 14 else ""], ensure_ascii=False), *out)
+        elif args.sonde:
             await probe(feed.client, args.assets[0])
         else:
             await download_all(feed.client, args.assets, args.jours, args.out, args.fin)

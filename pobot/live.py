@@ -350,7 +350,7 @@ async def run(args) -> None:
             raise
         except Exception as e:
             print(f"  {asset} : pas de réponse ({e})", flush=True)
-    if not book.loaded:
+    if not book.loaded or args.all_setups:
         if args.hourly:
             if args.send_setups:
                 asyncio.get_running_loop().run_in_executor(None, notifier.send_keyboard, f"🤖 Robot démarré (version {__version__}, test sur démo) : signaux envoyés seulement pour "

@@ -1,0 +1,28 @@
+name: Payouts du moment
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/payouts.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  payouts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Lire les payouts (lecture seule)
+        env:
+          PO_SSID: ${{ secrets.PO_SSID }}
+          PO_UID: ${{ secrets.PO_UID }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m pobot.historique --payouts --assets EURUSD_otc

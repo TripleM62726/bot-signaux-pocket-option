@@ -2,9 +2,6 @@ name: Controle ete
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/controle-ete.yml"]
 
 permissions:
   contents: read

@@ -119,6 +119,7 @@ async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sonde", action="store_true")
     ap.add_argument("--liste", action="store_true", help="Affiche les actifs proposés et si leur historique 1 min répond")
+    ap.add_argument("--payouts", action="store_true", help="Affiche les payouts du moment, forex réel d'abord")
     ap.add_argument("--tous", metavar="ACTIFS.json", help="Télécharge tous les actifs proposés et écrit leur liste dans ce fichier")
     ap.add_argument("--sauf", nargs="*", default=[], help="Avec --tous : actifs à ne pas télécharger")
     ap.add_argument("--assets", nargs="+", default=DEFAULT_ASSETS)
@@ -127,11 +128,17 @@ async def main() -> None:
     ap.add_argument("--out", default="historique")
     args = ap.parse_args()
     feed = PocketOptionFeed(demo=True)
-    actifs = list_assets(feed.client) if args.liste or args.tous else None
+    actifs = list_assets(feed.client) if args.liste or args.tous or args.payouts else None
     await feed.connect()
     try:
         await feed.candles(args.assets[0], TF, count=50)  # apprend le décalage horaire du serveur
-        if args.liste:
+        if args.payouts:
+            _, rows = await asyncio.wait_for(actifs, 20)
+            print("PAYOUTS", datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"))
+            for title, keep in (("forex réel", lambda a: a[3] == "currency" and not str(a[1]).endswith("_otc")),
+                                ("autres", lambda a: a[3] != "currency" or str(a[1]).endswith("_otc"))):
+                print(title, ":", ", ".join(f"{a[1]} {a[5]}" for a in sorted(filter(keep, rows), key=lambda a: -a[5])))
+        elif args.liste:
             _, rows = await asyncio.wait_for(actifs, 20)
             print("ACTIFS", len(rows), "exemple", json.dumps(rows[0], ensure_ascii=False)[:600])
             now = int(time.time() // TF * TF)

@@ -73,7 +73,7 @@ python -m pobot.live --timeframe 60
 - À chaque clôture de bougie, chaque actif est scanné.
 - **Minuterie** : chaque signal indique la bougie sur laquelle entrer (celle qui vient de s'ouvrir), l'heure
   limite d'entrée et l'heure de fin du trade, à l'heure de ton ordinateur. Sur Telegram, la légende se met à
-  jour toutes les 2 secondes (« il reste 7 s ») puis passe à « TROP TARD » après la limite. La limite est de
+  jour (« encore 7 s ») puis passe à « TROP TARD » après la limite. La limite est de
   10 s après l'ouverture de la bougie (`--entry-window 10`). Un signal calculé après la limite n'est pas envoyé.
 - Seuls les setups **gardés pour cet actif** déclenchent un signal (`--all-setups` pour tout voir, en démo).
 - Le message indique la réussite **sur périodes jamais vues** de chaque setup détecté, sur ce marché
@@ -86,12 +86,20 @@ python -m pobot.live --timeframe 60
   EMA 200) quand le setup l'exige.
 - Les news ne sont pas filtrées automatiquement : évite de trader autour des annonces.
 
+## Boutons Telegram
+
+En bas de la discussion (et dans le bouton Menu) : **Start** et **Stop** pour recevoir ou couper les signaux,
+**Bilan** pour les résultats des signaux reçus depuis le démarrage du robot, **État** pour les paires, leur gain
+et les setups du moment, **Aide** pour lire un signal. Actifs avec `--hourly --send-setups`.
+Les textes et les boutons sont dans `pobot/ui.py`, l'image dans `pobot/image.py`.
+
 ## Pré-alerte
 
 20 s avant la clôture de chaque bougie, le robot analyse la bougie en cours comme si elle était finie. S'il
 voit un signal probable, il envoie « ⏳ PRÉPARE-TOI » sur Telegram (ce n'est pas un signal d'entrée). À la
-clôture, ce message devient « ✅ CONFIRMÉ » (et le vrai signal « ENTRE MAINTENANT » part dans un nouveau
-message, donc avec notification) ou « ❌ ANNULÉ ». Réglage : `--prealert 20` (0 pour désactiver).
+clôture, le vrai signal « ENTRE MAINTENANT » part dans un nouveau message (donc avec notification) et la
+pré-alerte est effacée. Sinon elle devient « ✖️ ANNULÉ » (signal disparu à la clôture) ou « ➖ LAISSE PASSER »
+(un signal mieux classé est parti à la même minute). Réglage : `--prealert 20` (0 pour désactiver).
 Les pré-alertes et leur confirmation sont notées dans `enregistrements/journal_prealertes.csv` ; le
 journal des signaux et le backtest ne comptent que les signaux confirmés. La limite d'entrée reste 10 s.
 

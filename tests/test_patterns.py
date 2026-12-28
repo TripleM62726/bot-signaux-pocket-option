@@ -91,7 +91,9 @@ def test_image(tmp_path):
 def test_timer_and_countdown():
     import asyncio, time
     from pobot.engine import Signal
-    from pobot.live import DayRisk, Timing, caption, countdown, timer_line
+    from pobot import ui
+    from pobot.live import Timing, countdown
+    from pobot.ui import timer_line
 
     now = int(time.time())
     sig = Signal(now - 60, "CALL", ["R3"])  # la bougie signal vient de se fermer
@@ -99,9 +101,12 @@ def test_timer_and_countdown():
     assert t.entry_start == now and t.deadline == now + 3 and t.expiry == now + 60
     assert "ENTRE MAINTENANT" in timer_line(t, now)
     assert "TROP TARD" in timer_line(t, now + 5)
-    risk = DayRisk(1, 0.85, 10)
-    risk.roll()
-    assert "⏱" in caption("EURUSD_otc", sig, 60, risk, [None], t, now)
+    text = ui.signal("EURUSD_otc", sig, 60, 1, [None], t, now, payout=92)
+    assert text.startswith("🟢 <b>BUY") and "EUR/USD OTC" in text and "⏱" in text and "92 %" in text
+    assert "non validée" in text and "<b>" not in ui.plain(text)
+    from pobot.stats import SetupScore
+    known = lambda w: ui.signal("EURUSD_otc", sig, 60, 1, [SetupScore("R3", w, 900, "marché", True)], t, now, payout=92)
+    assert "R3 50,3 %" in known(.503) and "plus de 52,1 %" in known(.503) and "démo" not in known(.56)
 
     class FakeNotifier:
         def __init__(self):
@@ -150,7 +155,7 @@ def test_fast_profile_starts_with_95_candles():
 
 
 def test_prealert_text_and_journal(tmp_path):
-    from pobot.live import prealert_text
+    from pobot.ui import prealert as prealert_text
     from pobot.recorder import Recorder
     assert "PRÉPARE-TOI" in prealert_text("EURUSD_otc", "CALL", 1700000040)
     assert "CONFIRMÉ" in prealert_text("EURUSD_otc", "CALL", 1700000040, "ok")
@@ -288,3 +293,48 @@ def test_ema_cross_with_stochastic(monkeypatch):
     assert det("EMA_BUY", cs[:n - 1]) is None
     monkeypatch.setattr("pobot.patterns.stochastic", lambda c: ([70, 80, 90], 80))  # déjà en surachat
     assert det("EMA_BUY", cs[:n]) is None
+
+
+def test_telegram_ui():
+    from types import SimpleNamespace as NS
+    from pobot import ui
+    assert [ui.action(t) for t in ("▶️ Start", "⏸ Stop", "📊 Bilan", "📡 État", "❓ Aide", "/start", "/etat", "bonjour", None)] == \
+        ["start", "stop", "bilan", "etat", "aide", "start", "etat", None, None]
+    risk = NS(wins=3, losses=2, pnl_pct=0.55)
+    hour = {"key": "2026-12-28 23", "n": 5, "w": 3, "l": 2, "assets": {"GBPUSD_otc": [3, 4]}, "setups": {"R12": [3, 5]}}
+    text = ui.hourly(hour, risk)
+    assert "23 h à 0 h : 60,0 %" in text and "GBP/USD 3/4" in text and text.count("🟩") == 6
+    tally = ui.new_tally(1700000000)
+    assert "Aucun signal" in ui.report(tally, risk, False)
+    for x in (1, 1, -1, 0):
+        ui.tally_add(tally, x)
+    assert "2 ✅ · 1 ❌ · 1 égalité" in ui.results([("GBPUSD_otc", "PUT", 1)], tally)
+    st = ui.status(True, ["R12"], [("GBPUSD_otc", 92), ("AUDCAD_otc", None)], ["0=R11,R1", "22-23=R2"], 5, "1")
+    assert "GBP/USD OTC : 92 %" in st and "0 h à 1 h : R11, R1" in st and "22 h à 0 h : R2" in st
+    # Balises toujours fermées, sinon Telegram refuse le message
+    for t in (text, st, ui.help_text(10), ui.started(True, ["R1"], "1"), ui.switched(False), ui.prealert("X<Y", "PUT", 0)):
+        assert isinstance(t, ui.Html) and len(t) < 4096
+        for tag in ("b", "i"):
+            assert t.count(f"<{tag}>") == t.count(f"</{tag}>")
+    assert "X&lt;Y" in ui.prealert("X<Y", "PUT", 0)
+
+
+def test_notifier_formatting(monkeypatch):
+    import json
+    from pobot import ui
+    from pobot.notify import Notifier
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    calls = []
+    n = Notifier()
+    monkeypatch.setattr(n, "_http", lambda m, b, c: calls.append((m, json.loads(b))) or {"result": {"message_id": 7}})
+    assert n.send("erreur <brute>") == 7 and "parse_mode" not in calls[-1][1]
+    n.send(ui.switched(True))
+    assert calls[-1][1]["parse_mode"] == "HTML"
+    n.send_keyboard(ui.switched(True), silent=True)
+    assert calls[-1][1]["disable_notification"] and calls[-1][1]["reply_markup"] == ui.KEYBOARD
+    n.delete(7)
+    assert calls[-1] == ("deleteMessage", {"chat_id": "1", "message_id": 7})
+    n._sent.extend([__import__("time").time()] * 12)
+    n.delete(7)  # peu de marge : on ne prend pas la place d'un signal
+    assert len(calls) == 4

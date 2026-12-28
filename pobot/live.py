@@ -21,6 +21,8 @@ from .image import render_signal
 from .notify import Notifier
 from .recorder import Recorder
 from .stats import SetupScore, StatsBook
+from . import ui
+from .ui import hm, timer_line
 
 # Paires OTC uniquement (demande de l'utilisateur, 2026-12-25)
 DEFAULT_ASSETS = ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc", "AUDUSD_otc", "EURJPY_otc",
@@ -67,17 +69,6 @@ class Pending:
     expiry_ts: int  # début de la bougie qui doit être clôturée pour connaître le résultat
 
 
-def score_lines(scores: List[Optional[SetupScore]], sig: Signal) -> List[str]:
-    out = []
-    for sid, sc in zip(sig.setups, scores):
-        if sc:
-            where = "sur ce marché" if sc.scope == "marché" else "tous marchés"
-            out.append(f"• {sid} : {sc.winrate:.0%} sur {sc.trades} trades jamais vus ({where})")
-        else:
-            out.append(f"• {sid} : pas encore de statistiques")
-    return out
-
-
 def best_score(scores: List[Optional[SetupScore]]) -> Optional[SetupScore]:
     known = [s for s in scores if s]
     return max(known, key=lambda s: s.winrate) if known else None
@@ -94,32 +85,6 @@ class Timing:
     def of(cls, sig: Signal, tf: int, window: int) -> "Timing":
         start = sig.ts + tf
         return cls(start, start + window, start + tf)
-
-
-def hm(ts: int, seconds: bool = False) -> str:
-    """Heure locale de la machine qui fait tourner le robot."""
-    return datetime.fromtimestamp(ts).astimezone().strftime("%H:%M:%S" if seconds else "%H:%M")
-
-
-def timer_line(t: Timing, now: float) -> str:
-    left = int(t.deadline - now)
-    if left <= 0:
-        return f"⌛ TROP TARD : n'entre plus sur ce signal (limite {hm(t.deadline, True)})."
-    return (f"⏱ ENTRE MAINTENANT sur la bougie de {hm(t.entry_start)} : il reste {left} s "
-            f"(avant {hm(t.deadline, True)}). Fin du trade à {hm(t.expiry)}.")
-
-
-def caption(asset: str, sig: Signal, tf: int, risk: DayRisk, scores: List[Optional[SetupScore]],
-            timing: Timing, now: float, payout: Optional[int] = None) -> str:
-    arrow = "🟢 BUY / CALL ⬆️" if sig.direction == "CALL" else "🔴 SELL / PUT ⬇️"
-    best = best_score(scores)
-    head = (f"Réussite sur périodes jamais vues : {best.winrate:.0%}" if best else
-            "⚠️ Réussite inconnue : signal NON validé par un backtest (reste sur le démo)")
-    return "\n".join([arrow, timer_line(timing, now), f"Actif : {asset.replace('_otc', ' OTC')}", head,
-                      f"Expiration : {tf // 60} min"
-                      + (f" · Payout actuel : {payout} % (à vérifier sur Pocket Option)" if payout else ""),
-                      "Setups :", *score_lines(scores, sig),
-                      f"Mise : {risk.stake_pct:g} % du capital · Bilan du jour : {risk.pnl_pct:+.1f} %"])
 
 
 async def countdown(notifier: Notifier, message_id: Optional[int], make_text, timing: Timing, step: int = 4,
@@ -149,23 +114,6 @@ def hour_add(hour: dict, asset: str, setups, r: int) -> None:
         st[1] += 1
 
 
-def hourly_report(hour: dict, risk: "DayRisk") -> str:
-    def best(book: dict, k: int = 3) -> str:
-        rows = sorted(book.items(), key=lambda kv: (-kv[1][0] / kv[1][1], -kv[1][1]))
-        rows = [f"{n.replace('_otc', '')} {w}/{t}" for n, (w, t) in rows if t >= 3][:k]
-        return ", ".join(rows) or "pas assez de trades"
-    n, w, l = hour["n"], hour["w"], hour["l"]
-    start = hour["key"][-2:]
-    return "\n".join([
-        f"📊 Bilan de {start} h à {(int(start) + 1) % 24} h (tous les signaux analysés, envoyés ou non)",
-        f"Signaux : {n} · Gagnés {w} · Perdus {l} · Égalités {n - w - l}",
-        f"Réussite : {f'{100 * w / n:.1f}'.replace('.', ',')} % (il faut plus de 54 % pour gagner avec un gain de 85 %)",
-        f"Meilleures paires : {best(hour['assets'])}",
-        f"Meilleurs setups : {best(hour['setups'])}",
-        f"Bilan du jour (mise virtuelle 1 %) : {risk.pnl_pct:+.1f} % ({risk.wins} G / {risk.losses} P)",
-    ])
-
-
 ALERT_MARKER = ".alerte_envoyee"
 
 
@@ -193,9 +141,11 @@ def bg_send(notifier: Notifier, text: str) -> None:
     asyncio.get_running_loop().run_in_executor(None, notifier.send, text)
 
 
-async def send_signal(notifier: Notifier, make_text, img_job, label: str, timing: "Timing") -> None:
+async def send_signal(notifier: Notifier, make_text, img_job, label: str, timing: "Timing",
+                      after_sent=None) -> None:
     """Un seul message par signal : l'image avec le texte en légende (minuterie dans la légende).
-    Si l'envoi de la photo échoue, le texte part seul pour ne pas perdre le signal."""
+    Si l'envoi de la photo échoue, le texte part seul pour ne pas perdre le signal.
+    after_sent(ok) est lancé une fois le signal parti (range la pré-alerte), sans retarder la minuterie."""
     try:
         img = await asyncio.to_thread(img_job)
     except Exception as e:
@@ -203,27 +153,20 @@ async def send_signal(notifier: Notifier, make_text, img_job, label: str, timing
         img = None
     if not notifier.enabled:  # console seulement
         notifier.send(make_text(time.time()), img)
+        if after_sent:
+            await after_sent(True)
         return
     mid = await asyncio.to_thread(notifier.send, make_text(time.time()), img) if img else None
     photo = mid is not None
     if not photo:
         mid = await asyncio.to_thread(notifier.send, make_text(time.time()))
+    if after_sent:
+        keep(asyncio.create_task(after_sent(mid is not None)))
     await countdown(notifier, mid, make_text, timing, photo=photo)
 
 
-def prealert_text(asset: str, direction: str, entry_ts: int, state: str = "") -> str:
-    arrow = "BUY / CALL ⬆️" if direction == "CALL" else "SELL / PUT ⬇️"
-    name = asset.replace("_otc", " OTC")
-    if state == "ok":
-        return f"✅ CONFIRMÉ : {name} {arrow} (voir le signal juste en dessous)"
-    if state == "ko":
-        return f"❌ ANNULÉ : {name} {arrow}, pas de signal à la clôture. N'entre pas."
-    return (f"⏳ PRÉPARE-TOI : {name}, {arrow} probable\n"
-            f"Entrée possible sur la bougie de {hm(entry_ts)} si le signal est confirmé à la clôture.\n"
-            f"Ce n'est PAS encore un signal d'entrée : attends « ENTRE MAINTENANT ».")
-
-
 async def run(args) -> None:
+    from . import __version__
     settings = Settings.profile(args.profile)
     book = StatsBook(args.stats)
     notifier = Notifier()
@@ -244,8 +187,10 @@ async def run(args) -> None:
     stop_announced = False
     sent_ids: set = set()
     pause = {"until": 0.0}
+    health = {"last_ok": time.time(), "alerted": False}
     payout_missing = {"n": 0, "alerted": False}
     control = {"on": True}
+    tally = ui.new_tally(time.time())  # résultats des signaux envoyés (et eux seuls)
 
     async def commands() -> None:
         """Boutons Start / Stop dans Telegram (seulement depuis TA discussion) : n'agissent que sur l'envoi des
@@ -258,23 +203,29 @@ async def run(args) -> None:
                 msg = up.get("message") or {}
                 if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id):
                     continue
-                text = (msg.get("text") or "").lower()
-                if "start" in text or "reprendre" in text:
-                    on = True
-                elif "stop" in text or "pause" in text:
-                    on = False
-                else:
+                act = ui.action(msg.get("text"))
+                if act is None:
                     continue
+                if act not in ("start", "stop"):
+                    await asyncio.to_thread(notifier.send_keyboard, answer(act))
+                    continue
+                on = act == "start"
                 control["on"] = on
                 try:
                     recorder.add_state(on)
                 except OSError:
                     pass
                 print(f"Bouton {'Start' if on else 'Stop'} : envoi des signaux {'activé' if on else 'coupé'}", flush=True)
-                await asyncio.to_thread(notifier.send_keyboard,
-                                        "▶️ Signaux activés : tu recevras les prochains signaux de test." if on else
-                                        "⏸ Signaux coupés. Le bilan de chaque heure continue, et toutes les données "
-                                        "sont toujours enregistrées. Appuie sur Start pour reprendre.")
+                await asyncio.to_thread(notifier.send_keyboard, ui.switched(on))
+
+    def answer(act: str) -> str:
+        """Réponse aux boutons Bilan, État et Aide."""
+        if act == "bilan":
+            return ui.report(tally, risk, args.hourly)
+        if act == "etat":
+            return ui.status(control["on"], setups_now(), [(a, feed.payout(a)) for a in args.send_assets or args.assets],
+                             args.schedule, time.time() - health["last_ok"], __version__, args.min_payout)
+        return ui.help_text(args.entry_window)
 
 
     def rank(asset: str, sig) -> tuple:
@@ -337,7 +288,6 @@ async def run(args) -> None:
         path = recorder.archive()
         if path:
             notifier.send_file(path, f"📦 Enregistrements pour le backtest ({reason}) : bougies + résultats des signaux")
-    from . import __version__
     tg_problem = notifier.check()
     if tg_problem:
         print(f"⚠️ Telegram NE FONCTIONNE PAS : {tg_problem}\n   Les signaux s'afficheront seulement ici.", flush=True)
@@ -350,20 +300,15 @@ async def run(args) -> None:
             raise
         except Exception as e:
             print(f"  {asset} : pas de réponse ({e})", flush=True)
-    if not book.loaded:
-        if args.hourly:
-            if args.send_setups:
-                asyncio.get_running_loop().run_in_executor(None, notifier.send_keyboard, f"🤖 Robot démarré (version {__version__}, test sur démo) : signaux envoyés seulement pour "
-                                  f"les setups {', '.join(args.send_setups)} sur "
-                                  f"{', '.join(x.replace('_otc', '') for x in (args.send_assets or args.assets))}. "
-                                  f"Bilan de tous les signaux chaque heure. ⚠️ Rien n'est encore validé : reste sur le démo.\n"
-                                  + (f"Seulement si le payout de la paire dépasse {args.min_payout} %.\n" if args.min_payout else "")
-                                  + (f"Setups selon l'heure : {' · '.join(args.schedule)} (sinon {', '.join(args.send_setups)})\n" if args.schedule else "") +
-                                  f"Envoi des signaux : {'ACTIVÉ (⏸ Stop pour couper)' if control['on'] else 'COUPÉ (▶️ Start pour lancer)'}")
-            else:
-                bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
-        else:
-            bg_send(notifier, f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
+    if args.hourly and args.send_setups:
+        loop = asyncio.get_running_loop()
+        loop.run_in_executor(None, notifier.set_menu)
+        # Sans sonnerie : le robot se relance tout seul plusieurs fois par jour
+        loop.run_in_executor(None, notifier.send_keyboard, ui.started(control["on"], setups_now(), __version__), True)
+    elif args.hourly:
+        bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
+    elif not book.loaded:
+        bg_send(notifier, f"🤖 Robot démarré (version {__version__}, compte démo).\n⚠️ Aucun backtest sur les données Pocket Option pour "
                           "l'instant : les signaux ne sont PAS filtrés par leur taux de réussite. Reste sur le démo.")
     print(f"Robot démarré · version {__version__} · profil {args.profile} (EMA {settings.ema_small}/{settings.ema_big}, "
           f"{settings.min_history} bougies) · {len(args.assets)} actifs · bougies {tf}s · statistiques {'chargées' if book.loaded else 'absentes (tous les setups)'} · "
@@ -389,17 +334,24 @@ async def run(args) -> None:
             if not sig or not selected(asset, sig) or (args.hourly and close_ts < pause["until"]):
                 continue
             task = keep(asyncio.create_task(asyncio.to_thread(
-                notifier.send, prealert_text(asset, sig.direction, close_ts))))
+                notifier.send, ui.prealert(asset, sig.direction, close_ts))))
             prealerts[asset] = (sig.direction, sig.ts, task)
             print(f"{asset} : pré-alerte {sig.direction} (clôture à {hm(close_ts, True)})", flush=True)
 
-    async def close_prealert(asset: str, pre: tuple, confirmed: bool) -> None:
+    awaiting: Dict[str, tuple] = {}  # pré-alertes confirmées dont le signal n'est pas encore parti
+
+    async def close_prealert(asset: str, pre: tuple, state: str) -> None:
+        """state : ko (annulé), autre (confirmé mais pas envoyé), ok (envoyé : la pré-alerte est effacée)."""
         direction, ts, task = pre
+        confirmed = state != "ko"
         try:
             mid = await task
         except Exception:
             mid = None
-        await asyncio.to_thread(notifier.edit_text, mid, prealert_text(asset, direction, ts + tf, "ok" if confirmed else "ko"))
+        if state == "ok":
+            await asyncio.to_thread(notifier.delete, mid)
+        else:
+            await asyncio.to_thread(notifier.edit_text, mid, ui.prealert(asset, direction, ts + tf, state))
         try:
             recorder.add_prealert(asset, direction, ts, confirmed)
         except OSError:
@@ -407,7 +359,15 @@ async def run(args) -> None:
         if not confirmed:
             print(f"{asset} : pré-alerte {direction} annulée", flush=True)
 
-    health = {"last_ok": time.time(), "alerted": False}
+    def tidy(asset: str):
+        """À lancer une fois le signal envoyé : range sa pré-alerte (rien à faire s'il n'y en a pas eu)."""
+        pre = awaiting.pop(asset, None)
+        if pre is None:
+            return None
+
+        async def done(sent: bool) -> None:
+            await close_prealert(asset, pre, "ok" if sent else "autre")
+        return done
 
     async def watchdog() -> None:
         """Prévient si plus aucune bougie n'arrive depuis 5 min (connexion bloquée), puis quand ça repart."""
@@ -443,7 +403,7 @@ async def run(args) -> None:
                 hour_now = datetime.now().astimezone().strftime("%Y-%m-%d %H")
                 if hour_now != hour["key"]:
                     if hour["n"]:
-                        bg_send(notifier, hourly_report(hour, risk))
+                        bg_send(notifier, ui.hourly(hour, risk))
                     hour.update(key=hour_now, n=0, w=0, l=0, assets={}, setups={})
             if not risk.stopped:
                 stop_announced = False
@@ -499,9 +459,9 @@ async def run(args) -> None:
                         except OSError:
                             pass
                         pending.remove(p)
-                        label = "✅ Gagné" if r > 0 else "❌ Perdu" if r < 0 else "➖ Égalité"
                         if not args.hourly or (asset, p.signal.ts) in sent_ids:
-                            results.append(f"{label} · {asset.replace('_otc', ' OTC')} {p.signal.direction}")
+                            results.append((asset, p.signal.direction, r))
+                            ui.tally_add(tally, r)
                         hour_add(hour, asset, p.signal.setups, r)
                         if risk.stopped and not stop_announced:
                             stop_announced = True
@@ -517,7 +477,10 @@ async def run(args) -> None:
                 pre = prealerts.pop(asset, None)
                 if pre:
                     confirmed = bool(sig) and sig.direction == pre[0] and sig.ts == pre[1]
-                    keep(asyncio.create_task(close_prealert(asset, pre, confirmed)))
+                    if confirmed:
+                        awaiting[asset] = pre
+                    else:
+                        keep(asyncio.create_task(close_prealert(asset, pre, "ko")))
                 if not sig:
                     continue
                 level = ctx.nearest_level(last.close) if any(s in ("R1", "R2", "R5", "R6", "R7", "R8", "R13", "R14", "UG8", "UG9", "SR1", "SR2") for s in sig.setups) else None
@@ -535,11 +498,11 @@ async def run(args) -> None:
                 def img_job(cl=closed, sg=sig, a=asset, lv=level, b=best, tm=timing, ts=last.ts):
                     return render_signal(cl, sg.direction, a, tf, sg.setups, lv,
                                          winrate=b.winrate if b else None, trades=b.trades if b else None,
-                                         timing=(tm.entry_start, tm.deadline, tm.expiry),
+                                         timing=(tm.entry_start, tm.deadline, tm.expiry), payout=feed.payout(a),
                                          path=os.path.join("signals", f"{a}_{ts}.png"))
 
                 def make_text(now, a=asset, sg=sig, sc=scores, tm=timing):
-                    return caption(a, sg, tf, risk, sc, tm, now, payout=feed.payout(a))
+                    return ui.signal(a, sg, tf, risk.stake_pct, sc, tm, now, payout=feed.payout(a))
 
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
                 if args.hourly:
@@ -547,7 +510,7 @@ async def run(args) -> None:
                     candidates.append((rank(asset, sig), asset, sig, make_text, img_job, timing))
                     continue
                 keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
-                                                     f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
+                                                     f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing, tidy(asset))))
                 sent_ids.add((asset, sig.ts))
             if candidates:
                 candidates.sort(key=lambda c: c[0])
@@ -556,17 +519,18 @@ async def run(args) -> None:
                     print(f"{len(candidates)} signal(s) non envoyé(s) : pause après le signal précédent", flush=True)
                 elif time.time() < timing.deadline:
                     keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
-                                                         f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
+                                                         f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing, tidy(asset))))
                     sent_ids.add((asset, sig.ts))
                     print(f"Signal envoyé : {asset} {sig.direction} · setups {', '.join(sig.setups)}", flush=True)
                     # Pause : la bougie suivante est sautée, il y a au moins 1 minute libre avant le prochain signal
                     pause["until"] = sig.ts + tf * (2 + args.pause_candles) - 5
                     if len(candidates) > 1:
                         print(f"{asset} {sig.direction} envoyé (le mieux classé de {len(candidates)})", flush=True)
+            for asset in list(awaiting):  # confirmées mais pas envoyées (un meilleur signal est parti, ou trop tard)
+                keep(asyncio.create_task(close_prealert(asset, awaiting.pop(asset), "autre")))
             if results and (not args.hourly or args.send_setups):
                 # Un seul message pour tous les résultats de la minute (moins d'envois vers Telegram)
-                bg_send(notifier, "\n".join(results + [f"Bilan du jour {risk.pnl_pct:+.1f} % ({risk.wins} G / {risk.losses} P)"]
-                                             + ([stop_line] if stop_line else [])))
+                bg_send(notifier, ui.results(results, tally, stop_line))
             if tried and ok_count == 0:
                 # Aucune paire ne répond : la connexion est sans doute morte, on la refait
                 retry_at.clear()

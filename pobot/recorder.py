@@ -134,23 +134,25 @@ class Recorder:
             pass
         return out
 
-    def add_mode(self, combo: bool) -> None:
+    def add_mode(self, modes) -> None:
+        """Modes de stratégie actifs (boutons), ex. {"r10", "r3"} ; gardés entre les relances."""
         path = os.path.join(self.folder, "journal_mode.csv")
         header = not os.path.exists(path)
         with open(path, "a", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             if header:
                 w.writerow(["date_utc", "mode"])
-            w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), "r10" if combo else "heures"])
+            w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), "+".join(sorted(modes)) or "heures"])
 
-    def last_mode(self) -> bool:
+    def last_mode(self) -> set:
         path = os.path.join(self.folder, "journal_mode.csv")
         try:
             with open(path, newline="", encoding="utf-8") as f:
-                rows = [r for r in csv.reader(f) if len(r) == 2 and r[1] in ("r10", "heures")]
+                rows = [r for r in csv.reader(f) if len(r) == 2 and r[0][:2] == "20" and r[1] != "mode"]
         except OSError:
-            return False
-        return sorted(rows, key=lambda r: r[0])[-1][1] == "r10" if rows else False
+            return set()
+        last = sorted(rows, key=lambda r: r[0])[-1][1] if rows else "heures"
+        return set() if last == "heures" else set(last.split("+"))
 
     def last_state(self, default: bool = True) -> bool:
         path = os.path.join(self.folder, "journal_envoi.csv")

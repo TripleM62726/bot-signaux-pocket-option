@@ -130,7 +130,7 @@ async def main() -> None:
     try:
         await feed.candles(args.assets[0], TF, count=50)  # apprend le décalage horaire du serveur
         if args.liste:
-            rows = await asyncio.wait_for(actifs, 20)
+            _, rows = await asyncio.wait_for(actifs, 20)
             print("ACTIFS", len(rows), "exemple", json.dumps(rows[0], ensure_ascii=False)[:600])
             now = int(time.time() // TF * TF)
             for a in rows:

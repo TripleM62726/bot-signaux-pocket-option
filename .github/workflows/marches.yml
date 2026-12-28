@@ -27,3 +27,4 @@ jobs:
           PO_UID: ${{ secrets.PO_UID }}
           PYTHONUNBUFFERED: "1"
         run: python -m pobot.historique --liste --assets EURUSD_otc
+# liste

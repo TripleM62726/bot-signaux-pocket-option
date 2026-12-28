@@ -25,22 +25,24 @@ def plain(text: str) -> str:
 
 
 START, STOP, REPORT, STATUS, HELP, PAIRS = "▶️ Start", "⏸ Stop", "📊 Bilan", "📡 État", "❓ Aide", "💱 Paires"
-COMBO, R3 = "🧪 Mode R10", "📈 Mode R3 réel"
-MODE_BUTTONS = {"r10": COMBO, "r3": R3}  # un bouton par mode de stratégie (cumulables)
-KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}, {"text": PAIRS}],
-                         [{"text": COMBO}, {"text": R3}],
+MODES_BTN = "🎛 Modes"
+# Modes de stratégie : UN SEUL actif à la fois, « normal » par défaut. Pour en ajouter un : une entrée ici,
+# un texte dans MODE_INFO et une règle dans mode_ok() (live.py).
+MODE_BUTTONS = {"normal": "⭐ Normal", "q3": "🔹 Q3", "r10": "🧪 R10", "r3": "📈 R3 réel"}
+COMBO, R3 = MODE_BUTTONS["r10"], MODE_BUTTONS["r3"]
+KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}],
+                         [{"text": MODES_BTN}, {"text": PAIRS}],
                          [{"text": REPORT}, {"text": STATUS}, {"text": HELP}]],
             "resize_keyboard": True, "is_persistent": True}
 COMMANDS = [("start", "Recevoir les signaux"), ("stop", "Couper les signaux"), ("bilan", "Mes résultats"),
             ("etat", "Ce que fait le robot en ce moment"), ("paires", "Choisir les paires des signaux"),
-            ("r10", "Mode R10 + RSI, Momentum, DI (test)"), ("r3", "Mode R3 sur le forex réel (test)"),
-            ("aide", "Comment lire un signal")]
+            ("modes", "Choisir le mode : Normal, Q3, R10, R3 réel"), ("aide", "Comment lire un signal")]
 
 
 def action(text: str) -> Optional[str]:
     """Bouton appuyé ou commande tapée -> start, stop, bilan, etat, aide (None si autre chose)."""
     t = (text or "").lower()
-    for name, words in (("mode:r10", ("r10",)), ("mode:r3", ("r3",)), ("bilan", ("bilan",)), ("etat", ("état", "etat")), ("aide", ("aide", "help")),
+    for name, words in (("modes", ("mode",)), ("bilan", ("bilan",)), ("etat", ("état", "etat")), ("aide", ("aide", "help")),
                         ("paires", ("paire",)),
                         ("start", ("start", "reprendre")), ("stop", ("stop", "pause"))):
         if any(w in t for w in words):
@@ -252,6 +254,12 @@ def evening(rows: Sequence[dict], day: str) -> str:
 
 
 MODE_INFO = {
+    "normal": ("⭐ <b>Mode Normal</b>",
+               "Les 3 meilleurs setups de chaque heure (tableau sur 3 mois OTC), sur tes paires cochées.\n"
+               "⚠️ Non validé : 50,1 % sur les semaines de contrôle. Reste sur le démo."),
+    "q3": ("🔹 <b>Mode Q3</b>",
+           "Seuls les signaux Q3 partent, sur tes paires OTC cochées.\n"
+           "📊 51,8 % sur 3 996 trades en 3 mois : il faudrait un gain de plus de 93 % pour gagner. Reste sur le démo."),
     "r10": ("🧪 <b>Mode R10</b>",
             "Seuls les signaux R10 + RSI 21 + Momentum 20 + DI+/DI- 14 partent (des SELL seulement), sur tes paires.\n"
             "⚠️ <b>Non validé</b> : 60 % sur les 3 mois qui ont servi à le choisir, mais <b>45,3 %</b> sur les "
@@ -267,18 +275,17 @@ MODE_INFO = {
 }
 
 
-def mode_switched(name: str, on: bool, active) -> str:
+def modes_menu(current: str):
+    """Message + boutons pour choisir le mode (un seul actif)."""
+    rows = [[{"text": ("● " if m == current else "○ ") + label, "callback_data": f"mode:{m}"}]
+            for m, label in MODE_BUTTONS.items()]
+    return Html(f"🎛 <b>Mode actif : {esc(MODE_BUTTONS[current])}</b>\nAppuie sur un mode pour le choisir."), \
+        {"inline_keyboard": rows}
+
+
+def mode_switched(name: str) -> str:
     title, info = MODE_INFO[name]
-    if on:
-        text = f"{title} activé\n{info}"
-    else:
-        text = f"{title} coupé"
-    if active:
-        text += ("\n\n<b>Modes actifs</b> : " + ", ".join(MODE_BUTTONS[m] for m in sorted(active))
-                 + ". Seuls leurs signaux partent (ils s'additionnent), au lieu des setups de chaque heure.")
-    else:
-        text += "\n\nAucun mode actif : retour aux setups de chaque heure."
-    return Html(text)
+    return Html(f"{title} activé\n{info}\n<i>Les paires cochées et le filtre de gain restent valables.</i>")
 
 
 def combo_switched(on: bool) -> str:
@@ -303,8 +310,7 @@ def help_text(entry_window: int) -> str:
         "<b>Les boutons</b>",
         f"{START} : recevoir les signaux", f"{STOP} : les couper", f"{REPORT} : tes résultats",
         f"{STATUS} : paires, gains et setups du moment", f"{PAIRS} : choisir les paires des signaux",
-        f"{COMBO} : seulement la combinaison R10 + indicateurs (test, non validée)",
-        f"{R3} : R3 sur le forex réel, gain de 90 % ou plus (test)",
-        "Les modes s'additionnent ; sans mode, ce sont les setups de chaque heure.", "",
+        f"{MODES_BTN} : choisir le mode (un seul à la fois) : Normal (setups de chaque heure), Q3, "
+        "R10 + indicateurs, ou R3 sur le forex réel", "",
         "⚠️ La réussite n'est pas encore validée : reste sur le compte démo."]
     return Html("\n".join(steps))

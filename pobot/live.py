@@ -190,7 +190,7 @@ async def run(args) -> None:
     pause = {"until": 0.0}
     health = {"last_ok": time.time(), "alerted": False}
     payout_missing = {"n": 0, "alerted": False}
-    control = {"on": True, "modes": set(), "assets": list(args.send_assets or args.assets)}
+    control = {"on": True, "mode": "normal", "assets": list(args.send_assets or args.assets)}
     tally = ui.new_tally(time.time())  # résultats des signaux envoyés (et eux seuls)
 
     async def commands() -> None:
@@ -203,7 +203,10 @@ async def run(args) -> None:
                 offset = up["update_id"] + 1
                 cb = up.get("callback_query")
                 if cb:
-                    await on_pair_button(cb)
+                    if str(cb.get("data", "")).startswith("mode:"):
+                        await on_mode_button(cb)
+                    else:
+                        await on_pair_button(cb)
                     continue
                 msg = up.get("message") or {}
                 if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id):
@@ -211,16 +214,9 @@ async def run(args) -> None:
                 act = ui.action(msg.get("text"))
                 if act is None:
                     continue
-                if act.startswith("mode:"):
-                    name = act[5:]
-                    on = name not in control["modes"]
-                    (control["modes"].add if on else control["modes"].discard)(name)
-                    try:
-                        recorder.add_mode(control["modes"])
-                    except OSError:
-                        pass
-                    print(f"Mode {name} {'activé' if on else 'coupé'} · actifs : {sorted(control['modes']) or 'aucun'}", flush=True)
-                    await asyncio.to_thread(notifier.send_keyboard, ui.mode_switched(name, on, control["modes"]))
+                if act == "modes":
+                    text, markup = ui.modes_menu(control["mode"])
+                    await asyncio.to_thread(notifier.send_inline, text, markup)
                     continue
                 if act == "paires":
                     text, markup = pairs_menu()
@@ -240,6 +236,23 @@ async def run(args) -> None:
 
     def pairs_menu():
         return ui.pairs_menu(control["assets"], [(a, feed.payout(a)) for a in args.assets], args.min_payout)
+
+    async def on_mode_button(cb: dict) -> None:
+        """Choix du mode dans le menu 🎛 Modes (un seul actif ; seulement depuis TA discussion)."""
+        msg = cb.get("message") or {}
+        name = str(cb.get("data", ""))[5:]
+        if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id) or name not in ui.MODE_BUTTONS:
+            return
+        control["mode"] = name
+        try:
+            recorder.add_mode(name)
+        except OSError:
+            pass
+        print(f"Mode choisi : {name}", flush=True)
+        _, markup = ui.modes_menu(name)
+        await asyncio.to_thread(notifier.answer_button, cb["id"], f"{ui.MODE_BUTTONS[name]} activé",
+                                msg.get("message_id"), markup)
+        await asyncio.to_thread(notifier.send_keyboard, ui.mode_switched(name))
 
     async def on_pair_button(cb: dict) -> None:
         """Bouton d'une paire dans la liste : l'ajoute ou la retire (seulement depuis TA discussion)."""
@@ -278,8 +291,8 @@ async def run(args) -> None:
 
 
     def shown_setups() -> List[str]:
-        if control["modes"]:
-            return [ui.MODE_BUTTONS[m] for m in sorted(control["modes"])]
+        if control["mode"] != "normal":
+            return [ui.MODE_BUTTONS[control["mode"]]]
         return setups_now()
 
     def rank(asset: str, sig) -> tuple:
@@ -294,8 +307,8 @@ async def run(args) -> None:
         """Mode collecte : seuls les signaux des setups ET paires choisis partent sur Telegram."""
         if not args.hourly:
             return True
-        if control["modes"]:
-            return control["on"] and any(mode_ok(m, asset, sig, cs) for m in control["modes"])
+        if control["mode"] != "normal":
+            return control["on"] and mode_ok(control["mode"], asset, sig, cs)
         allowed = setups_now()
         if not (allowed and control["on"] and asset in (control["assets"])
                 and any(sid in allowed for sid in sig.setups)):
@@ -318,10 +331,13 @@ async def run(args) -> None:
         return p > minimum if strict else p >= minimum
 
     def mode_ok(name: str, asset: str, sig, cs) -> bool:
-        """Modes des boutons (cumulables : un signal part si au moins un mode actif le retient).
-        Pour ajouter un mode : une entrée ici, un bouton dans ui.MODE_BUTTONS et un texte dans ui.MODE_INFO."""
+        """Règle du mode choisi (hors Normal). Pour ajouter un mode : une entrée ici, un bouton dans
+        ui.MODE_BUTTONS et un texte dans ui.MODE_INFO."""
         if cs is None:
             return False
+        if name == "q3":  # Q3 seul compte, sur les paires OTC cochées, filtre de gain habituel
+            return asset in control["assets"] and "Q3" in sig.setups \
+                and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "r10":  # R10 + RSI 21 + Momentum 20 + DI 14, sur les paires OTC cochées, filtre de gain habituel
             return asset in control["assets"] and r10_combo(sig.setups, sig.direction, cs) \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
@@ -334,7 +350,7 @@ async def run(args) -> None:
         # Une paire réelle n'est lue que si son gain atteint déjà 90 % : sinon aucun signal ne pourrait partir, et
         # une paire fermée (week-end) ferait perdre plusieurs secondes aux paires OTC.
         extra = [a for a in R3_ASSETS if a not in args.assets and (feed.payout(a) or 0) >= R3_MIN_PAYOUT] \
-            if "r3" in control["modes"] else []
+            if control["mode"] == "r3" else []
         return list(args.assets) + extra
 
     def enabled_for(asset: str):
@@ -367,7 +383,7 @@ async def run(args) -> None:
         recorder.add_prealert = lambda *a, **k: None
         args.no_export = True
     control["on"] = recorder.last_state(default=True)
-    control["modes"] = {m for m in recorder.last_mode() if m in ui.MODE_BUTTONS}
+    control["mode"] = recorder.last_mode() if recorder.last_mode() in ui.MODE_BUTTONS else "normal"
     saved_pairs = [a for a in (recorder.last_pairs() or []) if a in args.assets]
     if saved_pairs:
         control["assets"] = saved_pairs

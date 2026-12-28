@@ -278,7 +278,8 @@ async def run(args) -> None:
     def rank(asset: str, sig) -> tuple:
         """Classement des signaux de test : d'abord le meilleur setup (ordre de --send-setups, du meilleur
         au moins bon d'après l'analyse), puis la meilleure paire (ordre de --send-assets), puis le plus de setups."""
-        setup_rank = min((args.send_setups.index(s) for s in sig.setups if s in args.send_setups), default=99)
+        allowed = setups_now()
+        setup_rank = min((allowed.index(s) for s in sig.setups if s in allowed), default=99)
         order = args.send_assets or args.assets
         return (setup_rank, order.index(asset) if asset in order else 99, -len(sig.setups))
 
@@ -286,8 +287,20 @@ async def run(args) -> None:
         """Mode collecte : seuls les signaux des setups ET paires choisis partent sur Telegram."""
         if not args.hourly:
             return True
-        return bool(args.send_setups) and control["on"] and asset in (args.send_assets or args.assets) \
-            and any(sid in args.send_setups for sid in sig.setups)
+        allowed = setups_now()
+        return bool(allowed) and control["on"] and asset in (args.send_assets or args.assets) \
+            and any(sid in allowed for sid in sig.setups)
+
+    def setups_now() -> List[str]:
+        """Setups envoyés à l'heure actuelle (heure locale du robot = Haïti) : --schedule s'il couvre l'heure,
+        sinon --send-setups. Format de --schedule : « 0-5=R10,R25 12-17=R6 » (heures de début et de fin incluses)."""
+        hour_now = datetime.now().astimezone().hour
+        for item in args.schedule:
+            hours, _, ids = item.partition("=")
+            start, _, end = hours.partition("-")
+            if int(start) <= hour_now <= int(end or start):
+                return [x for x in ids.split(",") if x]
+        return args.send_setups
     hour = {"key": datetime.now().astimezone().strftime("%Y-%m-%d %H"), "n": 0, "w": 0, "l": 0, "assets": {}, "setups": {}}
     warned_history: Dict[str, int] = {}
     last_seen: Dict[str, int] = {}
@@ -332,6 +345,7 @@ async def run(args) -> None:
                                   f"les setups {', '.join(args.send_setups)} sur "
                                   f"{', '.join(x.replace('_otc', '') for x in (args.send_assets or args.assets))}. "
                                   f"Bilan de tous les signaux chaque heure. ⚠️ Rien n'est encore validé : reste sur le démo.\n"
+                                  + (f"Setups selon l'heure : {' · '.join(args.schedule)} (sinon {', '.join(args.send_setups)})\n" if args.schedule else "") +
                                   f"Envoi des signaux : {'ACTIVÉ (⏸ Stop pour couper)' if control['on'] else 'COUPÉ (▶️ Start pour lancer)'}")
             else:
                 bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
@@ -524,6 +538,7 @@ async def run(args) -> None:
                     keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
                                                          f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing)))
                     sent_ids.add((asset, sig.ts))
+                    print(f"Signal envoyé : {asset} {sig.direction} · setups {', '.join(sig.setups)}", flush=True)
                     # Pause : la bougie suivante est sautée, il y a au moins 1 minute libre avant le prochain signal
                     pause["until"] = sig.ts + tf * (2 + args.pause_candles) - 5
                     if len(candidates) > 1:
@@ -566,6 +581,8 @@ def main() -> None:
                     help="Avec --hourly : setups dont les signaux partent quand même sur Telegram")
     ap.add_argument("--send-assets", nargs="*", default=[],
                     help="Avec --send-setups : paires concernées (toutes si vide)")
+    ap.add_argument("--schedule", nargs="*", default=[],
+                    help="Setups envoyés selon l'heure locale, ex. 0-5=R10,R25 12-17=R6 (sinon --send-setups)")
     ap.add_argument("--pause-candles", type=int, default=1,
                     help="Mode test : bougies libres après chaque signal envoyé (1 = 1 minute)")
     ap.add_argument("--daily-stop", type=float, default=10.0, help="Stop journalier en %% du capital (0 = désactivé)")

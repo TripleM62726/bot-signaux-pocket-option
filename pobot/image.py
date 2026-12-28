@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from datetime import datetime
 from functools import lru_cache
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -92,7 +92,8 @@ def render_signal(candles: Sequence[Candle], direction: str, asset: str, timefra
                   setups: Sequence[str], level: Optional[float] = None, n_show: int = 30,
                   winrate: Optional[float] = None, trades: Optional[int] = None,
                   timing: Optional[tuple] = None, payout: Optional[int] = None,
-                  path: str = "signal.png") -> str:
+                  path: str = "signal.png",
+                  zone: Optional[Tuple[float, float]] = None) -> str:
     buy = direction == "CALL"
     accent = GREEN if buy else RED
     ink = (5, 40, 28) if buy else (255, 255, 255)
@@ -112,10 +113,12 @@ def render_signal(candles: Sequence[Candle], direction: str, asset: str, timefra
     # Graphique
     cs = list(candles[-n_show:])
     left, right, top, bottom = 48, W - 270, HEAD_H + 50, H - 246
-    zone = (right + 6, W - 144)  # bougie d'entrée, pas encore formée
+    slot = (right + 6, W - 144)  # bougie d'entrée, pas encore formée
     hi, lo = max(c.high for c in cs), min(c.low for c in cs)
     if level is not None:
         hi, lo = max(hi, level), min(lo, level)
+    if zone is not None:
+        hi, lo = max(hi, zone[1]), min(lo, zone[0])
     pad = (hi - lo) * 0.06 or 1e-6
     hi, lo = hi + pad, lo - pad
 
@@ -127,11 +130,14 @@ def render_signal(candles: Sequence[Candle], direction: str, asset: str, timefra
         yy = top + k * (bottom - top) / 3
         p.line(left, yy, W - 144, yy, GRID, 2)
         p.text(W - 32, yy, f"{hi - k * (hi - lo) / 3:.{digits}f}", 24, MUTED, bold=False, anchor="rm")
-    p.box(zone[0], top, zone[1], bottom, _mix(accent, BG, 0.22), r=14)
+    if zone is not None:  # zone de correction (ICT-SMC), derrière les bougies
+        z1, z0 = y(zone[1]), y(zone[0])
+        p.box(left, z1, right, max(z0, z1 + 4), _mix(LEVEL, BG, 0.3))
+    p.box(slot[0], top, slot[1], bottom, _mix(accent, BG, 0.22), r=14)
 
     if level is not None:
         yl = y(level)
-        p.dash(left, zone[1], yl, LEVEL)
+        p.dash(left, slot[1], yl, LEVEL)
 
     step = (right - left) / len(cs)
     bw = step * 0.64
@@ -151,9 +157,14 @@ def render_signal(candles: Sequence[Candle], direction: str, asset: str, timefra
         p.text(W - 48, H - 28, "Support / résistance", 24, MUTED, bold=False, anchor="rs")
         p.dash(W - 48 - lw - 62, W - 48 - lw - 14, H - 36, LEVEL)
 
+    elif zone is not None:
+        lw = p.width("Zone de correction", 24, bold=False)
+        p.text(W - 48, H - 28, "Zone de correction", 24, MUTED, bold=False, anchor="rs")
+        p.box(W - 48 - lw - 50, H - 48, W - 48 - lw - 14, H - 26, _mix(LEVEL, BG, 0.3), r=4)
+
     # Flèche dans la zone d'entrée, au niveau du dernier prix
     ye = min(max(y(cs[-1].close), top + 60), bottom - 60)
-    p.arrow((zone[0] + zone[1]) / 2, ye, 92, buy, accent)
+    p.arrow((slot[0] + slot[1]) / 2, ye, 92, buy, accent)
 
     # Chiffres utiles
     _, deadline, expiry = timing or (0, cs[-1].ts + timeframe_s + 10, cs[-1].ts + 2 * timeframe_s)

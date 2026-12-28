@@ -65,5 +65,19 @@ def test_historique_court_ou_troue():
 
 def test_contradiction_ignoree():
     f = ict.pick(ict.find(candles(base())))
-    g = ict.Found("PUT", f.zone, f.low, f.high, f.strength, f.depth, f.weakness, f.age)
+    g = ict.Found("PUT", f.zone, f.low, f.high, f.strength, f.depth, f.signs, f.age)
     assert ict.pick([f, g]) is None
+
+
+def test_message_image_et_menu(tmp_path):
+    from pobot import ui
+    from pobot.image import render_signal
+    from pobot.live import Timing
+    cs = candles(base())
+    sig = ict.ict_signal(cs)
+    text = ui.signal("EURUSD_otc", sig, 60, 1, [None], Timing.of(sig, 60, 10), sig.ts + 61, payout=92)
+    assert "order block" in text or "FVG" in text
+    assert "Faiblesse des bougies : rejet, reprise, faux passage" in text
+    assert render_signal(cs, "CALL", "EURUSD_otc", 60, sig.setups, zone=sig.zone, path=str(tmp_path / "s.png"))
+    assert set(ui.MODE_BUTTONS) == set(ui.MODE_INFO) and "ict" in ui.MODE_BUTTONS
+    assert "51,9 %" in ui.mode_switched("ict")

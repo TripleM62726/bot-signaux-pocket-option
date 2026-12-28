@@ -1,7 +1,7 @@
 """Backtest de la stratégie ICT-SMC sur l'historique OTC (demande de Mike, 28/12/2026).
 
 Usage : python -m pobot.analyse_ict CHOIX[,CHOIX2...] CONTROLE[,CONTROLE2...]   (dossiers de ACTIF_60s.csv)
-1. Les réglages par défaut (ict.DEFAULT), fixés avant tout test, sont jugés sur toutes les bougies.
+1. Les réglages du bouton (ict.DEFAULT) sont jugés sur toutes les bougies.
 2. Une grille de réglages est notée sur CHOIX ; seuls les meilleurs sont jugés sur CONTROLE, plus récente.
 Entrée à la clôture de la bougie signal, égalités remboursées. N'affiche que des statistiques.
 """
@@ -127,7 +127,7 @@ def main(choice: str, control: str) -> None:
         print(f"{name} : {n} bougies, {fmt(rows[0][1])} -> {fmt(rows[-1][1])}, {len(rows)} bougies avec configuration large")
     print(f"seuils : {BE92:.1%} (payout 92 %), {BE85:.1%} (payout 85 %)")
 
-    print(f"\n# Réglages par défaut, fixés avant le test : {label(ict.DEFAULT)}")
+    print(f"\n# Réglages du bouton : {label(ict.DEFAULT)}")
     print("duree;trades;egalites;reussite;p_hasard")
     for m in range(1, 6):
         show(f"{m} min, tout", stats(trades(a + b, ict.DEFAULT, m)))
@@ -144,7 +144,7 @@ def main(choice: str, control: str) -> None:
     print("\n# Effet de chaque filtre, toutes les bougies, 1 min\nfiltres;trades;egalites;reussite;p_hasard")
     for name, r in (("zone + balayage + cassure", ict.Rules(1.0, 0, 9, 0)), ("+ impulsion 1,5x", ict.Rules(1.5, 0, 9, 0)),
                     ("+ moitié basse/haute", ict.Rules(1.5, 0.5, 1.0, 0)), ("+ 1 signe de faiblesse", ict.Rules(1.5, 0.5, 1.0, 1)),
-                    ("+ 2 signes (défaut)", ict.DEFAULT), ("+ 3 signes", ict.Rules(1.5, 0.5, 1.0, 3))):
+                    ("+ 2 signes (fixé avant le test)", ict.Rules(1.5, 0.5, 1.0, 2)), ("+ 3 signes", ict.Rules(1.5, 0.5, 1.0, 3))):
         show(name, stats(trades(a + b, r)))
     search(a, b, "Choix sur l'été, contrôle sur l'automne")
     search(b, a, "Sens inverse (information)")

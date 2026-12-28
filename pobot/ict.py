@@ -14,7 +14,7 @@ Entrée à l'ouverture de la bougie suivante, expiration 1 minute, comme le rest
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 from .candles import Candle
 from .engine import Signal
@@ -37,11 +37,16 @@ class Rules:
     strength: float = 1.5
     depth: float = 0.5
     max_depth: float = 1.0
-    weakness: int = 2
+    weakness: int = 3
     zones: tuple = ("FVG", "OB")
 
 
-DEFAULT = Rules()  # réglages fixés AVANT tout test
+# Réglages du bouton. Fixés avant le test avec 2 signes de faiblesse : 50,1 % sur 10 847 trades (30/06-27/12/2026,
+# 15 paires OTC). Passés à 3 signes ensuite, pour être plus sélectif : 51,9 % sur 2 585 trades. NON RENTABLE (il faut
+# 52,1 % avec un gain de 92 %) et choisi après coup : à garder sur le démo.
+DEFAULT = Rules()
+
+ZONE_NAMES = {"FVG": "vide de prix (FVG)", "OB": "order block"}
 
 
 @dataclass(frozen=True)
@@ -53,26 +58,34 @@ class Found:
     high: float
     strength: float  # taille de l'impulsion / moyenne des bougies d'avant
     depth: float  # 0 = sommet du mouvement, 1 = point du balayage
-    weakness: int  # signes de faiblesse, 0 à 4
+    signs: Tuple[str, ...]  # signes de faiblesse, 0 à 4
     age: int  # bougies depuis l'impulsion
 
+    @property
+    def weakness(self) -> int:
+        return len(self.signs)
 
-def _weakness(o, h, l, c, d: int, n: int) -> int:
+
+def _weakness(o, h, l, c, d: int, n: int) -> Tuple[str, ...]:
     """Signes que la correction (baisse, vue du côté achat) s'épuise, lus sur la bougie signal n et celles d'avant."""
     size = h[n] - l[n]
     if size <= 0:
-        return 0
-    score = 0
+        return ()
+    signs = []
     # Rejet : la mèche basse fait au moins la moitié de la bougie
-    score += min(o[n], c[n]) - l[n] >= 0.5 * size
+    if min(o[n], c[n]) - l[n] >= 0.5 * size:
+        signs.append("rejet")
     # Reprise : bougie verte qui clôture au-dessus du milieu de la bougie d'avant
-    score += c[n] > o[n] and c[n] > (o[n - 1] + c[n - 1]) / 2
+    if c[n] > o[n] and c[n] > (o[n - 1] + c[n - 1]) / 2:
+        signs.append("reprise")
     # Faux passage : nouveau plus bas, mais clôture revenue au-dessus de l'ancien
-    score += l[n] < l[n - 1] < c[n]
+    if l[n] < l[n - 1] < c[n]:
+        signs.append("faux passage")
     # Perte d'élan : les deux dernières bougies rouges rétrécissent et restent petites face à l'impulsion
     reds = [o[i] - c[i] for i in range(n, d, -1) if c[i] < o[i]][:2]
-    score += len(reds) == 2 and reds[0] < reds[1] and max(reds) <= 0.5 * (c[d] - o[d])
-    return int(score)
+    if len(reds) == 2 and reds[0] < reds[1] and max(reds) <= 0.5 * (c[d] - o[d]):
+        signs.append("perte d'élan")
+    return tuple(signs)
 
 
 def _buy_side(o, h, l, c, direction: str) -> List[Found]:
@@ -133,7 +146,7 @@ def find(cs: Sequence[Candle]) -> List[Found]:
 
 
 def _mirror(f: Found) -> Found:
-    return Found(f.direction, f.zone, -f.high, -f.low, f.strength, f.depth, f.weakness, f.age)
+    return Found(f.direction, f.zone, -f.high, -f.low, f.strength, f.depth, f.signs, f.age)
 
 
 def ok(f: Found, r: Rules) -> bool:
@@ -151,4 +164,7 @@ def pick(found: Sequence[Found], rules: Rules = DEFAULT) -> Optional[Found]:
 
 def ict_signal(cs: Sequence[Candle], rules: Rules = DEFAULT) -> Optional[Signal]:
     f = pick(find(cs), rules)
-    return Signal(cs[-1].ts, f.direction, [SETUP_ID]) if f else None
+    if f is None:
+        return None
+    return Signal(cs[-1].ts, f.direction, [SETUP_ID], zone=(f.low, f.high), notes=(
+        f"Zone de correction : {ZONE_NAMES[f.zone]}", f"Faiblesse des bougies : {', '.join(f.signs)}"))

@@ -28,7 +28,7 @@ START, STOP, REPORT, STATUS, HELP, PAIRS = "▶️ Start", "⏸ Stop", "📊 Bil
 MODES_BTN = "🎛 Modes"
 # Modes de stratégie : UN SEUL actif à la fois, « normal » par défaut. Pour en ajouter un : une entrée ici,
 # un texte dans MODE_INFO et une règle dans mode_ok() (live.py).
-MODE_BUTTONS = {"normal": "⭐ Normal", "q3": "🔹 Q3", "r10": "🧪 R10", "r3": "📈 R3 réel"}
+MODE_BUTTONS = {"normal": "⭐ Normal", "q3": "🔹 Q3", "r10": "🧪 R10", "r3": "📈 R3 réel", "ict": "🏦 ICT-SMC"}
 COMBO, R3 = MODE_BUTTONS["r10"], MODE_BUTTONS["r3"]
 KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}],
                          [{"text": MODES_BTN}, {"text": PAIRS}],
@@ -36,7 +36,7 @@ KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}],
             "resize_keyboard": True, "is_persistent": True}
 COMMANDS = [("start", "Recevoir les signaux"), ("stop", "Couper les signaux"), ("bilan", "Mes résultats"),
             ("etat", "Ce que fait le robot en ce moment"), ("paires", "Choisir les paires des signaux"),
-            ("modes", "Choisir le mode : Normal, Q3, R10, R3 réel"), ("aide", "Comment lire un signal")]
+            ("modes", "Choisir le mode : Normal, Q3, R10, R3 réel, ICT-SMC"), ("aide", "Comment lire un signal")]
 
 
 def action(text: str) -> Optional[str]:
@@ -90,7 +90,7 @@ def signal(asset: str, sig, tf: int, stake_pct: float, scores: Sequence, timing,
              f"🕐 {hm(timing.entry_start)} → {hm(timing.expiry)} ({tf // 60} min)"
              + (f"  ·  💰 Gain {payout} %" if payout else ""),
              f"🎯 {'Réussite passée' if known else 'Setup'} : {', '.join(rates)}",
-             f"💵 Mise : {stake_pct:g} % du capital"]
+             f"💵 Mise : {stake_pct:g} % du capital"] + [f"🏦 {esc(n)}" for n in sig.notes]
     if not known:
         lines.append("⚠️ Réussite non validée : reste sur le démo")
     else:
@@ -272,6 +272,12 @@ MODE_INFO = {
            "marge d'environ 1 point, pas une certitude. Reste sur le démo.\n"
            "<i>Le forex réel est fermé le week-end, et les gains y sont souvent sous 90 % : ce mode peut rester "
            "muet longtemps.</i>"),
+    "ict": ("🏦 <b>Mode ICT-SMC</b>",
+            "Un signal part seulement si tout est réuni : balayage de liquidité, forte impulsion, cassure de structure, "
+            "premier retour dans la zone de correction, et au moins 3 signes de faiblesse des bougies sur 4.\n"
+            "⚠️ <b>Non validé</b> : 51,9 % sur 2 585 trades en 6 mois OTC. Il faut plus de 52,1 % avec un gain de 92 %. "
+            "Reste sur le démo.\n"
+            "<i>Environ 1 signal par jour et par paire cochée, moins avec le filtre de gain.</i>"),
 }
 
 
@@ -311,6 +317,6 @@ def help_text(entry_window: int) -> str:
         f"{START} : recevoir les signaux", f"{STOP} : les couper", f"{REPORT} : tes résultats",
         f"{STATUS} : paires, gains et setups du moment", f"{PAIRS} : choisir les paires des signaux",
         f"{MODES_BTN} : choisir le mode (un seul à la fois) : Normal (setups de chaque heure), Q3, "
-        "R10 + indicateurs, ou R3 sur le forex réel", "",
+        "R10 + indicateurs, R3 sur le forex réel, ou ICT-SMC", "",
         "⚠️ La réussite n'est pas encore validée : reste sur le compte démo."]
     return Html("\n".join(steps))

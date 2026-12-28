@@ -1,0 +1,54 @@
+name: Controle des marches
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/controle-marches.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  controle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Récupérer les pistes et les deux mois déjà téléchargés (15 paires OTC)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          recupere() {
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=$1" \
+              --jq '[.artifacts[] | select(.expired|not)] | sort_by(.created_at) | last | .id')
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+            mkdir -p "$2"; unzip -oq a.zip -d "$2"
+          }
+          recupere marches-pistes pistes
+          recupere ancien-historique-otc ancien
+          python -m pobot.analyse_marches actifs pistes/pistes.json ancien > actifs.txt
+          wc -l actifs.txt
+      - name: Télécharger les deux mois précédents (lecture seule)
+        env:
+          PO_SSID: ${{ secrets.PO_SSID }}
+          PO_UID: ${{ secrets.PO_UID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          mapfile -t ACTIFS < actifs.txt
+          python -m pobot.historique --assets "${ACTIFS[@]}" --jours 61 --fin 2026-11-26T20:00 --out controle
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: marches-controle
+          path: controle/
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Contrôle
+        run: python -m pobot.analyse_marches controle pistes/pistes.json controle ancien

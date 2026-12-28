@@ -2,9 +2,6 @@ name: Tous les marches
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/marches.yml"]
 
 permissions:
   contents: read

@@ -2,7 +2,8 @@
 
 Usage :
   python -m pobot.analyse_marches decouverte ACTIFS.json PISTES.json DOSSIER [DOSSIER2 ...]
-  python -m pobot.analyse_marches controle PISTES.json DOSSIER
+  python -m pobot.analyse_marches actifs PISTES.json [DOSSIER_DEJA ...]   (actifs à télécharger pour le contrôle, un par ligne)
+  python -m pobot.analyse_marches controle PISTES.json DOSSIER [DOSSIER2 ...]
 « decouverte » cherche des pistes sur un mois ; « controle » les rejoue sur des mois plus anciens, jamais vus.
 Les minutes figées (marché fermé, cotation arrêtée) sont écartées avec les seules bougies passées.
 N'affiche que des statistiques.
@@ -131,14 +132,36 @@ def discover(meta_path: str, out: str, folders) -> None:
     print("Pistes à contrôler :", len(tracks), "sur", len({t[1] for t in tracks if t[0] == "marche"}), "marchés\nFIN")
 
 
-def control(tracks_path: str, folder: str) -> None:
+def needed(tracks_path: str, folders) -> list[str]:
+    """Marchés des pistes et marchés des catégories retenues, moins ceux déjà présents ; OTC d'abord (toujours ouverts, ils calent l'horloge)."""
     with open(tracks_path, encoding="utf-8") as f:
         d = json.load(f)
-    data = {r[0]: r[5] for r in run([folder])}
+    groups = {k for kind, k, _ in d["tracks"] if kind == "categorie"}
+    names = {k for kind, k, _ in d["tracks"] if kind == "marche"} | {a for a, c in d["cats"].items() if c in groups}
+    have = {asset_name(p) for f in folders for p in glob.glob(os.path.join(f, "*_60s.csv"))}
+    return sorted(names - have, key=lambda a: (not a.endswith("_otc"), a))
+
+
+def control(tracks_path: str, folders) -> None:
+    with open(tracks_path, encoding="utf-8") as f:
+        d = json.load(f)
+    data = {r[0]: r[5] for r in run(folders) if r[2] >= 2000}
     pool = Stats()
-    print("CONTROLE\ncle;trades;egalites;reussite;p;entree_ouverture")
+    print("CONTROLE\n## Setup par catégorie\ncle;trades;egalites;reussite;p;marches")
     for kind, k, sid in d["tracks"]:
-        if kind != "marche" or k not in data or sid not in data[k]:
+        if kind != "categorie":
+            continue
+        members = [a for a in data if d["cats"].get(a) == k and sid in data[a]]
+        s = Stats()
+        for a in members:
+            add(s, load(data[a][sid][0]))
+        print(row(f"{sid}|{k}", s, f";{len(members)}") if s.n else f"{sid}|{k};0")
+    print("\n## Setup par marché\ncle;trades;egalites;reussite;p;entree_ouverture")
+    for kind, k, sid in d["tracks"]:
+        if kind != "marche":
+            continue
+        if k not in data or sid not in data[k]:
+            print(f"{sid}|{k};0")
             continue
         s, s2 = (load(t) for t in data[k][sid])
         if sid != "TOUS":
@@ -151,7 +174,9 @@ def control(tracks_path: str, folder: str) -> None:
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "decouverte":
         discover(sys.argv[2], sys.argv[3], sys.argv[4:])
-    elif len(sys.argv) == 4 and sys.argv[1] == "controle":
-        control(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) >= 3 and sys.argv[1] == "actifs":
+        print("\n".join(needed(sys.argv[2], sys.argv[3:])))
+    elif len(sys.argv) >= 4 and sys.argv[1] == "controle":
+        control(sys.argv[2], sys.argv[3:])
     else:
         raise SystemExit(__doc__)

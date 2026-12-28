@@ -22,6 +22,7 @@ from .notify import Notifier
 from .recorder import Recorder
 from .stats import SetupScore, StatsBook
 from . import ui
+from .combos import r10_combo
 from .ui import hm, timer_line
 
 # Paires OTC uniquement (demande de l'utilisateur, 2026-12-25)
@@ -189,7 +190,7 @@ async def run(args) -> None:
     pause = {"until": 0.0}
     health = {"last_ok": time.time(), "alerted": False}
     payout_missing = {"n": 0, "alerted": False}
-    control = {"on": True, "assets": list(args.send_assets or args.assets)}
+    control = {"on": True, "combo": False, "assets": list(args.send_assets or args.assets)}
     tally = ui.new_tally(time.time())  # résultats des signaux envoyés (et eux seuls)
 
     async def commands() -> None:
@@ -209,6 +210,15 @@ async def run(args) -> None:
                     continue
                 act = ui.action(msg.get("text"))
                 if act is None:
+                    continue
+                if act == "combo":
+                    control["combo"] = not control["combo"]
+                    try:
+                        recorder.add_mode(control["combo"])
+                    except OSError:
+                        pass
+                    print(f"Mode R10 {'activé' if control['combo'] else 'coupé'}", flush=True)
+                    await asyncio.to_thread(notifier.send_keyboard, ui.combo_switched(control["combo"]))
                     continue
                 if act == "paires":
                     text, markup = pairs_menu()
@@ -260,10 +270,13 @@ async def run(args) -> None:
         if act == "bilan":
             return ui.report(tally, risk, args.hourly)
         if act == "etat":
-            return ui.status(control["on"], setups_now(), [(a, feed.payout(a)) for a in control["assets"]],
+            return ui.status(control["on"], shown_setups(), [(a, feed.payout(a)) for a in control["assets"]],
                              args.schedule, time.time() - health["last_ok"], __version__, args.min_payout)
         return ui.help_text(args.entry_window)
 
+
+    def shown_setups() -> List[str]:
+        return ["🧪 mode R10 (R10 + RSI 21 + Momentum 20 + DI 14)"] if control["combo"] else setups_now()
 
     def rank(asset: str, sig) -> tuple:
         """Classement des signaux de test : d'abord le meilleur setup (ordre de --send-setups, du meilleur
@@ -273,11 +286,17 @@ async def run(args) -> None:
         order = control["assets"]
         return (setup_rank, order.index(asset) if asset in order else 99, -len(sig.setups))
 
-    def selected(asset: str, sig) -> bool:
+    def selected(asset: str, sig, cs=None) -> bool:
         """Mode collecte : seuls les signaux des setups ET paires choisis partent sur Telegram."""
         if not args.hourly:
             return True
-        allowed = setups_now()
+        if control["combo"]:
+            # Mode R10 : seulement la combinaison R10 + RSI 21 + Momentum 20 + DI (bougies nécessaires)
+            if cs is None or not r10_combo(sig.setups, sig.direction, cs):
+                return False
+            allowed = ["R10"]
+        else:
+            allowed = setups_now()
         if not (allowed and control["on"] and asset in (control["assets"])
                 and any(sid in allowed for sid in sig.setups)):
             return False
@@ -316,6 +335,7 @@ async def run(args) -> None:
         recorder.add_prealert = lambda *a, **k: None
         args.no_export = True
     control["on"] = recorder.last_state(default=True)
+    control["combo"] = recorder.last_mode()
     saved_pairs = [a for a in (recorder.last_pairs() or []) if a in args.assets]
     if saved_pairs:
         control["assets"] = saved_pairs
@@ -344,7 +364,7 @@ async def run(args) -> None:
         loop = asyncio.get_running_loop()
         loop.run_in_executor(None, notifier.set_menu)
         # Sans sonnerie : le robot se relance tout seul plusieurs fois par jour
-        loop.run_in_executor(None, notifier.send_keyboard, ui.started(control["on"], setups_now(), __version__), True)
+        loop.run_in_executor(None, notifier.send_keyboard, ui.started(control["on"], shown_setups(), __version__), True)
     elif args.hourly:
         bg_send(notifier, f"🤖 Robot démarré (version {__version__}, collecte) : pas de signaux, un bilan chaque heure.")
     elif not book.loaded:
@@ -372,7 +392,7 @@ async def run(args) -> None:
                 continue
             enabled = None if args.all_setups else book.enabled(asset)
             sig = scan(upto, settings, enabled, ctx=build_context(upto, settings))
-            if not sig or not selected(asset, sig) or (args.hourly and close_ts < pause["until"]):
+            if not sig or not selected(asset, sig, upto) or (args.hourly and close_ts < pause["until"]):
                 continue
             task = keep(asyncio.create_task(asyncio.to_thread(
                 notifier.send, ui.prealert(asset, sig.direction, close_ts))))
@@ -535,7 +555,7 @@ async def run(args) -> None:
                     print(f"{asset} : signal {sig.direction} détecté trop tard, ignoré (bougie signal de {hm(sig.ts)}, "
                           f"calculé à {hm(int(time.time()), True)}, limite {hm(timing.deadline, True)})", flush=True)
                     continue
-                if args.hourly and not selected(asset, sig):
+                if args.hourly and not selected(asset, sig, closed):
                     # Période de collecte : pas de message par signal, il compte seulement dans le bilan horaire
                     pending.append(Pending(asset, sig, last.close, last.ts + tf))
                     continue

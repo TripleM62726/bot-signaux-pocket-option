@@ -25,18 +25,19 @@ def plain(text: str) -> str:
 
 
 START, STOP, REPORT, STATUS, HELP, PAIRS = "▶️ Start", "⏸ Stop", "📊 Bilan", "📡 État", "❓ Aide", "💱 Paires"
+COMBO = "🧪 Mode R10"
 KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}, {"text": PAIRS}],
-                         [{"text": REPORT}, {"text": STATUS}, {"text": HELP}]],
+                         [{"text": REPORT}, {"text": STATUS}, {"text": COMBO}, {"text": HELP}]],
             "resize_keyboard": True, "is_persistent": True}
 COMMANDS = [("start", "Recevoir les signaux"), ("stop", "Couper les signaux"), ("bilan", "Mes résultats"),
             ("etat", "Ce que fait le robot en ce moment"), ("paires", "Choisir les paires des signaux"),
-            ("aide", "Comment lire un signal")]
+            ("r10", "Mode R10 + RSI, Momentum, DI (test)"), ("aide", "Comment lire un signal")]
 
 
 def action(text: str) -> Optional[str]:
     """Bouton appuyé ou commande tapée -> start, stop, bilan, etat, aide (None si autre chose)."""
     t = (text or "").lower()
-    for name, words in (("bilan", ("bilan",)), ("etat", ("état", "etat")), ("aide", ("aide", "help")),
+    for name, words in (("combo", ("r10",)), ("bilan", ("bilan",)), ("etat", ("état", "etat")), ("aide", ("aide", "help")),
                         ("paires", ("paire",)),
                         ("start", ("start", "reprendre")), ("stop", ("stop", "pause"))):
         if any(w in t for w in words):
@@ -247,6 +248,17 @@ def evening(rows: Sequence[dict], day: str) -> str:
     return Html("\n".join(lines))
 
 
+def combo_switched(on: bool) -> str:
+    if on:
+        return Html("🧪 <b>Mode R10 activé</b>\n"
+                    "Seuls les signaux R10 + RSI 21 + Momentum 20 + DI+/DI- 14 partent (des SELL seulement).\n"
+                    "⚠️ <b>Non validé</b> : 60 % sur les 3 mois qui ont servi à le choisir, mais <b>45,3 %</b> sur les "
+                    "3 mois d'avant (298 trades). Reste sur le démo.\n"
+                    "<i>Rare : environ 1 signal par jour sur 5 paires, moins avec le filtre de gain. "
+                    f"Appuie de nouveau sur {COMBO} pour revenir aux setups de chaque heure.</i>")
+    return Html("🧪 <b>Mode R10 coupé</b>\nRetour aux setups de chaque heure.")
+
+
 def help_text(entry_window: int) -> str:
     steps: List[str] = [
         "❓ <b>Comment utiliser le robot</b>", "",
@@ -257,6 +269,7 @@ def help_text(entry_window: int) -> str:
         "<b>BUY ⬆️</b> : le prix doit monter. <b>SELL ⬇️</b> : le prix doit descendre.", "",
         "<b>Les boutons</b>",
         f"{START} : recevoir les signaux", f"{STOP} : les couper", f"{REPORT} : tes résultats",
-        f"{STATUS} : paires, gains et setups du moment", f"{PAIRS} : choisir les paires des signaux", "",
+        f"{STATUS} : paires, gains et setups du moment", f"{PAIRS} : choisir les paires des signaux",
+        f"{COMBO} : seulement la combinaison R10 + indicateurs (test, non validée)", "",
         "⚠️ La réussite n'est pas encore validée : reste sur le compte démo."]
     return Html("\n".join(steps))

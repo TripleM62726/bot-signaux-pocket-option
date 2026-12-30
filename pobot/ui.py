@@ -30,6 +30,7 @@ MODES_BTN = "🎛 Modes"
 # un texte dans MODE_INFO et une règle dans mode_ok() (live.py).
 MODE_BUTTONS = {"normal": "⭐ Normal", "r26": "🔸 R26", "r10": "🧪 R10", "r3": "📈 R3 réel", "ict": "🏦 ICT-SMC", "tous": "🌐 Tous les setups"}
 COMBO, R3 = MODE_BUTTONS["r10"], MODE_BUTTONS["r3"]
+MAX_MARKETS = 30  # marchés en plus lus chaque minute avec « Tous les marchés » (lecture ~0,2 s chacun)
 PERIOD_BTN = "⏱ Durée"
 PERIODS = {60: "1 min", 180: "3 min", 300: "5 min"}  # durée des bougies analysées = durée d'expiration
 KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}],
@@ -234,9 +235,13 @@ def status(on: bool, setups: Sequence[str], payouts: Sequence[Tuple[str, Optiona
     return Html("\n".join(lines + ["", f"<i>Version {esc(version)}</i>"]))
 
 
-def pairs_menu(chosen: Sequence[str], payouts: Sequence[Tuple[str, Optional[int]]], min_payout: int = 0):
+def pairs_menu(chosen: Sequence[str], payouts: Sequence[Tuple[str, Optional[int]]], min_payout: int = 0,
+               all_markets: bool = False, n_markets: int = 0):
     """Message + boutons pour cocher / décocher les paires dont on reçoit les signaux."""
-    rows, line = [], []
+    rows = [[{"text": f"{'✅' if all_markets else '⬜'} 🌍 Tous les marchés Pocket Option"
+                      + (f" ({n_markets} au-dessus de {min_payout} %)" if all_markets and min_payout else ""),
+              "callback_data": "pair:ALL"}]]
+    line = []
     for a, p in payouts:
         mark = "✅" if a in chosen else "⬜"
         line.append({"text": f"{mark} {name(a).replace(' OTC', '')}{f' {p}%' if p else ''}", "callback_data": f"pair:{a}"})
@@ -247,7 +252,10 @@ def pairs_menu(chosen: Sequence[str], payouts: Sequence[Tuple[str, Optional[int]
         rows.append(line)
     text = Html("💱 <b>Paires des signaux</b>\nAppuie sur une paire pour l'ajouter ✅ ou la retirer ⬜."
                 + (f"\n<i>Le chiffre est le gain actuel ; un signal ne part qu'au-dessus de {min_payout} %.</i>"
-                   if min_payout else ""))
+                   if min_payout else "")
+                + ("\n🌍 <b>Tous les marchés</b> : en plus de tes paires cochées, tous les marchés de Pocket Option "
+                   "(OTC, forex, actions, crypto...) dont le gain dépasse le filtre, les mieux payés d'abord "
+                   f"({MAX_MARKETS} au plus, pour que les signaux arrivent à temps)." if all_markets else ""))
     return text, {"inline_keyboard": rows}
 
 

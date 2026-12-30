@@ -191,7 +191,7 @@ async def run(args) -> None:
     pause = {"until": 0.0}
     health = {"last_ok": time.time(), "alerted": False}
     payout_missing = {"n": 0, "alerted": False}
-    control = {"on": True, "mode": "normal", "tf": args.timeframe, "assets": list(args.send_assets or args.assets)}
+    control = {"on": True, "mode": "normal", "all": False, "tf": args.timeframe, "assets": list(args.send_assets or args.assets)}
     tally = ui.new_tally(time.time())  # résultats des signaux envoyés (et eux seuls)
 
     async def commands() -> None:
@@ -242,7 +242,22 @@ async def run(args) -> None:
                 await asyncio.to_thread(notifier.send_keyboard, ui.switched(on))
 
     def pairs_menu():
-        return ui.pairs_menu(control["assets"], [(a, feed.payout(a)) for a in args.assets], args.min_payout)
+        return ui.pairs_menu(control["assets"], [(a, feed.payout(a)) for a in args.assets], args.min_payout,
+                             control["all"], len(all_markets()))
+
+    def all_markets() -> List[str]:
+        """« Tous les marchés » : les marchés de Pocket Option (hors 15 paires) dont le gain passe le filtre,
+        les mieux payés d'abord, ui.MAX_MARKETS au plus (sinon le cycle serait trop long pour entrer à temps)."""
+        if not control["all"]:
+            return []
+        floor = args.min_payout or 0
+        pays = [(a, p) for a, p in dict(feed.client.payouts).items()
+                if a not in args.assets and p and p > floor and time.time() >= retry_at.get(a, 0)]
+        return [a for a, _ in sorted(pays, key=lambda x: -x[1])[:ui.MAX_MARKETS]]
+
+    def chosen(asset: str) -> bool:
+        return asset in control["assets"] or (control["all"] and asset not in args.assets
+                                              and asset in feed.client.payouts)
 
     async def on_mode_button(cb: dict) -> None:
         """Choix du mode dans le menu 🎛 Modes (un seul actif ; seulement depuis TA discussion)."""
@@ -285,6 +300,17 @@ async def run(args) -> None:
         if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id) or not str(cb.get("data", "")).startswith("pair:"):
             return
         asset = cb["data"][5:]
+        if asset == "ALL":
+            control["all"] = not control["all"]
+            note = "Tous les marchés " + ("ajoutés" if control["all"] else "retirés")
+            try:
+                recorder.add_pairs(control["assets"] + (["ALL"] if control["all"] else []))
+            except OSError:
+                pass
+            print(f"Tous les marchés : {'oui' if control['all'] else 'non'} ({len(all_markets())} lus)", flush=True)
+            _, markup = pairs_menu()
+            await asyncio.to_thread(notifier.answer_button, cb["id"], note, msg.get("message_id"), markup)
+            return
         if asset not in args.assets:
             return
         chosen = control["assets"]
@@ -298,7 +324,7 @@ async def run(args) -> None:
             chosen.append(asset)
             note = f"{ui.name(asset)} ajoutée"
         try:
-            recorder.add_pairs(chosen)
+            recorder.add_pairs(chosen + (["ALL"] if control["all"] else []))
         except OSError:
             pass
         print(f"Paires choisies : {' '.join(chosen)}", flush=True)
@@ -335,7 +361,7 @@ async def run(args) -> None:
         if control["mode"] != "normal":
             return control["on"] and mode_ok(control["mode"], asset, sig, cs)
         allowed = setups_now()
-        if not (allowed and control["on"] and asset in (control["assets"])
+        if not (allowed and control["on"] and chosen(asset)
                 and any(sid in allowed for sid in sig.setups)):
             return False
         if args.min_payout:
@@ -361,29 +387,29 @@ async def run(args) -> None:
         if cs is None:
             return False
         if name == "r26":  # R26 seul (remplace le mode Q3, demande de Mike, 30/12), paires OTC cochées, filtre de gain
-            return asset in control["assets"] and "R26" in sig.setups \
+            return chosen(asset) and "R26" in sig.setups \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "r10":  # R10 seul, sans filtre RSI/Momentum/DI (demande de Mike, 30/12), paires OTC cochées, filtre de gain
-            return asset in control["assets"] and "R10" in sig.setups \
+            return chosen(asset) and "R10" in sig.setups \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "r3":  # R3 sur le forex réel, gain de 90 % ou plus
             return r3_real(asset, sig.setups, sig.direction, cs, tf) and payout_ok(asset, R3_MIN_PAYOUT, strict=False)
         if name == "tous":  # tous les setups sans exception, sur les paires OTC cochées, filtre de gain habituel
-            return asset in control["assets"] \
+            return chosen(asset) \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "ict":  # ICT-SMC (pobot/ict.py), sur les paires OTC cochées, filtre de gain habituel
-            return asset in control["assets"] and ICT in sig.setups \
+            return chosen(asset) and ICT in sig.setups \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         return False
 
     def detect(asset: str, cs, ctx) -> Optional[Signal]:
         """Signal de la bougie : celui d'ICT-SMC d'abord quand ce mode est actif, sinon celui des setups."""
-        if control["mode"] in ("ict", "tous") and asset in args.assets:
+        if control["mode"] in ("ict", "tous") and chosen(asset):
             sig = ict_signal(cs)
             if sig:
                 return sig
         # R3 sur le forex réel garde les règles du test qui a justifié ce mode (sans le filtre de zone SNR)
-        real = asset in R3_ASSETS and asset not in args.assets
+        real = control["mode"] == "r3" and asset in R3_ASSETS and asset not in args.assets
         return scan(cs, settings, enabled_for(asset), ctx=ctx, market=not real)
 
     def scan_assets() -> List[str]:
@@ -392,10 +418,10 @@ async def run(args) -> None:
         # une paire fermée (week-end) ferait perdre plusieurs secondes aux paires OTC.
         extra = [a for a in R3_ASSETS if a not in args.assets and (feed.payout(a) or 0) >= R3_MIN_PAYOUT] \
             if control["mode"] == "r3" else []
-        return list(args.assets) + extra
+        return list(args.assets) + extra + [a for a in all_markets() if a not in extra]
 
     def enabled_for(asset: str):
-        if asset in R3_ASSETS and asset not in args.assets:
+        if control["mode"] == "r3" and asset in R3_ASSETS and asset not in args.assets:
             return ["R3"]  # R3 jugé seul, comme dans le test (un setup opposé ne doit pas l'annuler)
         return None if args.all_setups or control["mode"] == "tous" else book.enabled(asset)
 
@@ -428,6 +454,7 @@ async def run(args) -> None:
     saved_tf = recorder.last_period(args.timeframe)
     control["tf"] = saved_tf if saved_tf in ui.PERIODS or saved_tf == args.timeframe else args.timeframe
     tf = control["tf"]
+    control["all"] = "ALL" in (recorder.last_pairs() or [])
     saved_pairs = [a for a in (recorder.last_pairs() or []) if a in args.assets]
     if saved_pairs:
         control["assets"] = saved_pairs
@@ -600,7 +627,7 @@ async def run(args) -> None:
                     failures[asset] = failures.get(asset, 0) + 1
                     if failures[asset] <= 3:
                         print(f"{asset} : lecture impossible ({e})", flush=True)
-                    if failures[asset] >= 3 and ok_count > 0:
+                    if failures[asset] >= (3 if asset in args.assets else 1) and ok_count > 0:
                         retry_at[asset] = time.time() + 600
                         print(f"{asset} : mis de côté 10 min après 3 échecs", flush=True)
                     continue

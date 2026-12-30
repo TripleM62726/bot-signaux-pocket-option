@@ -28,7 +28,7 @@ START, STOP, REPORT, STATUS, HELP, PAIRS = "▶️ Start", "⏸ Stop", "📊 Bil
 MODES_BTN = "🎛 Modes"
 # Modes de stratégie : UN SEUL actif à la fois, « normal » par défaut. Pour en ajouter un : une entrée ici,
 # un texte dans MODE_INFO et une règle dans mode_ok() (live.py).
-MODE_BUTTONS = {"normal": "⭐ Normal", "q3": "🔹 Q3", "r10": "🧪 R10", "r3": "📈 R3 réel", "ict": "🏦 ICT-SMC", "tous": "🌐 Tous les setups"}
+MODE_BUTTONS = {"normal": "⭐ Normal", "r26": "🔸 R26", "r10": "🧪 R10", "r3": "📈 R3 réel", "ict": "🏦 ICT-SMC", "tous": "🌐 Tous les setups"}
 COMBO, R3 = MODE_BUTTONS["r10"], MODE_BUTTONS["r3"]
 PERIOD_BTN = "⏱ Durée"
 PERIODS = {60: "1 min", 180: "3 min", 300: "5 min"}  # durée des bougies analysées = durée d'expiration
@@ -38,7 +38,7 @@ KEYBOARD = {"keyboard": [[{"text": START}, {"text": STOP}],
             "resize_keyboard": True, "is_persistent": True}
 COMMANDS = [("start", "Recevoir les signaux"), ("stop", "Couper les signaux"), ("bilan", "Mes résultats"),
             ("etat", "Ce que fait le robot en ce moment"), ("paires", "Choisir les paires des signaux"),
-            ("modes", "Choisir le mode : Normal, Q3, R10, R3 réel, ICT-SMC"), ("aide", "Comment lire un signal")]
+            ("modes", "Choisir le mode : Normal, R26, R10, R3 réel, ICT-SMC, Tous"), ("aide", "Comment lire un signal")]
 
 
 def action(text: str) -> Optional[str]:
@@ -287,14 +287,13 @@ MODE_INFO = {
     "normal": ("⭐ <b>Mode Normal</b>",
                "Les 3 meilleurs setups de chaque heure (tableau sur 3 mois OTC), sur tes paires cochées.\n"
                "⚠️ Non validé : 50,1 % sur les semaines de contrôle. Reste sur le démo."),
-    "q3": ("🔹 <b>Mode Q3</b>",
-           "Seuls les signaux Q3 partent, sur tes paires OTC cochées.\n"
-           "📊 51,8 % sur 3 996 trades en 3 mois : il faudrait un gain de plus de 93 % pour gagner. Reste sur le démo."),
+    "r26": ("🔸 <b>Mode R26</b>",
+            "Seuls les signaux R26 partent, sur tes paires OTC cochées.\n"
+            "📊 52,7 % sur 3 761 trades en 6 mois OTC, à peine au-dessus des 52,1 % qu'il faut avec un gain de 92 % : "
+            "non concluant. Reste sur le démo."),
     "r10": ("🧪 <b>Mode R10</b>",
-            "Seuls les signaux R10 + RSI 21 + Momentum 20 + DI+/DI- 14 partent (des SELL seulement), sur tes paires.\n"
-            "⚠️ <b>Non validé</b> : 60 % sur les 3 mois qui ont servi à le choisir, mais <b>45,3 %</b> sur les "
-            "3 mois d'avant (298 trades). Reste sur le démo.\n"
-            "<i>Rare : environ 1 signal par jour sur 5 paires, moins avec le filtre de gain.</i>"),
+            "Tous les signaux R10, sans filtre RSI, Momentum ni DI, sur tes paires OTC cochées.\n"
+            "⚠️ <b>Non validé</b> : 50,0 % sur 7 209 trades en 6 mois OTC. Reste sur le démo."),
     "r3": ("📈 <b>Mode R3 réel</b>",
            "Signaux R3 (des BUY seulement) sur 21 paires du forex <b>réel</b> (pas OTC), seulement si le gain est "
            "de 90 % ou plus.\n"
@@ -346,7 +345,7 @@ def help_text(entry_window: int) -> str:
         "<b>Les boutons</b>",
         f"{START} : recevoir les signaux", f"{STOP} : les couper", f"{REPORT} : tes résultats",
         f"{STATUS} : paires, gains et setups du moment", f"{PAIRS} : choisir les paires des signaux",
-        f"{MODES_BTN} : choisir le mode (un seul à la fois) : Normal (setups de chaque heure), Q3, "
-        "R10 + indicateurs, R3 sur le forex réel, ou ICT-SMC", "",
+        f"{MODES_BTN} : choisir le mode (un seul à la fois) : Normal (setups de chaque heure), R26, "
+        "R10, R3 sur le forex réel, ou ICT-SMC", "",
         "⚠️ La réussite n'est pas encore validée : reste sur le compte démo."]
     return Html("\n".join(steps))

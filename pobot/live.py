@@ -360,11 +360,11 @@ async def run(args) -> None:
         ui.MODE_BUTTONS et un texte dans ui.MODE_INFO."""
         if cs is None:
             return False
-        if name == "q3":  # Q3 seul compte, sur les paires OTC cochées, filtre de gain habituel
-            return asset in control["assets"] and "Q3" in sig.setups \
+        if name == "r26":  # R26 seul (remplace le mode Q3, demande de Mike, 30/12), paires OTC cochées, filtre de gain
+            return asset in control["assets"] and "R26" in sig.setups \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
-        if name == "r10":  # R10 + RSI 21 + Momentum 20 + DI 14, sur les paires OTC cochées, filtre de gain habituel
-            return asset in control["assets"] and r10_combo(sig.setups, sig.direction, cs) \
+        if name == "r10":  # R10 seul, sans filtre RSI/Momentum/DI (demande de Mike, 30/12), paires OTC cochées, filtre de gain
+            return asset in control["assets"] and "R10" in sig.setups \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "r3":  # R3 sur le forex réel, gain de 90 % ou plus
             return r3_real(asset, sig.setups, sig.direction, cs, tf) and payout_ok(asset, R3_MIN_PAYOUT, strict=False)

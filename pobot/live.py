@@ -458,6 +458,17 @@ async def run(args) -> None:
     saved_pairs = [a for a in (recorder.last_pairs() or []) if a in args.assets]
     if saved_pairs:
         control["assets"] = saved_pairs
+    # Choix imposés au lancement manuel (entrées de bot.yml), puis gardés comme s'ils venaient des boutons
+    forced_mode = os.environ.get("CHOIX_MODE", "").strip().lower()
+    if forced_mode in ui.MODE_BUTTONS:
+        control["mode"] = forced_mode
+        recorder.add_mode(forced_mode)
+        print(f"Mode imposé au lancement : {forced_mode}", flush=True)
+    forced_all = os.environ.get("CHOIX_TOUS_MARCHES", "").strip().lower()
+    if forced_all in ("oui", "non"):
+        control["all"] = forced_all == "oui"
+        recorder.add_pairs(control["assets"] + (["ALL"] if control["all"] else []))
+        print(f"Tous les marchés imposé au lancement : {forced_all}", flush=True)
     if args.hourly and args.send_setups:
         keep(asyncio.create_task(commands()))
 

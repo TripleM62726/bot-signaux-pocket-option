@@ -2,6 +2,15 @@ name: Robot de signaux
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode à imposer au démarrage (normal, r26, r10, r3, ict, tous) ; vide = garder le choix fait dans Telegram"
+        required: false
+        default: ""
+      tous_marches:
+        description: "Bouton Tous les marchés au démarrage (oui / non) ; vide = garder le choix fait dans Telegram"
+        required: false
+        default: ""
   schedule:
     # Filet de sécurité : relance le robot s'il s'est arrêté (toutes les heures).
     - cron: "17 * * * *"
@@ -74,6 +83,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           PYTHONUNBUFFERED: "1"
+          CHOIX_MODE: ${{ inputs.mode }}
+          CHOIX_TOUS_MARCHES: ${{ inputs.tous_marches }}
           # Heures des signaux à l'heure de l'utilisateur (Haïti), pas en UTC
           TZ: America/Port-au-Prince
         run: |

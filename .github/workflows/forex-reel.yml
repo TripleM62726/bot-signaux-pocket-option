@@ -3,9 +3,6 @@ name: Taux forex reel
 # Lecture d'artefacts seulement, aucun secret.
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/forex-reel.yml"]
 
 permissions:
   contents: read

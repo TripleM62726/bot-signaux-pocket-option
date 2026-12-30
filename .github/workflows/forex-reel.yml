@@ -1,0 +1,35 @@
+name: Taux forex reel
+
+# Lecture d'artefacts seulement, aucun secret.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/forex-reel.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  taux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        artefact: [ete-controle, marches-controle, marches-historique]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Récupérer l'historique
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=${{ matrix.artefact }}" \
+            --jq '[.artifacts[] | select(.expired|not)] | sort_by(.created_at) | last | .id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+          mkdir -p h; unzip -oq a.zip -d h
+      - name: Taux par setup
+        run: python -m pobot.stats_forex_reel h

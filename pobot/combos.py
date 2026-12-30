@@ -69,3 +69,23 @@ def market_alive(cs, tf: int = 60) -> bool:
 
 def r3_real(asset: str, setups, direction: str, cs, tf: int = 60) -> bool:
     return asset in R3_ASSETS and "R3" in setups and direction == "CALL" and market_alive(cs, tf)
+
+
+MIN_CLARITY = 0.55  # netteté minimale d'une figure pour qu'un signal parte (demande de Mike, 30/12)
+
+
+def clarity(cs, setups, tf: int = 60) -> float:
+    """Netteté de la figure sur la bougie signal (0 à 1) : marché vivant, corps franc (peu de mèche),
+    bougie au moins aussi grande que la moyenne des 14 d'avant, plusieurs setups d'accord.
+    Sert à choisir, parmi les marchés qui montrent un setup à la même bougie, celui qui le représente le mieux."""
+    if len(cs) < 16 or not market_alive(cs, tf):
+        return 0.0
+    last = cs[-1]
+    rng = last.high - last.low
+    if rng <= 0:
+        return 0.0
+    body = abs(last.close - last.open) / rng
+    avg = sum(c.high - c.low for c in cs[-15:-1]) / 14
+    size = min(1.0, rng / avg) if avg > 0 else 0.0
+    agree = min(1.0, len(setups) / 2)
+    return round(0.5 * body + 0.3 * size + 0.2 * agree, 3)

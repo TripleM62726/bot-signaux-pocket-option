@@ -23,7 +23,7 @@ from .notify import Notifier
 from .recorder import Recorder
 from .stats import SetupScore, StatsBook
 from . import ui
-from .combos import R3_ASSETS, R3_MIN_PAYOUT, r10_combo, r3_real
+from .combos import MIN_CLARITY, R3_ASSETS, R3_MIN_PAYOUT, clarity, r10_combo, r3_real
 from .ui import hm, timer_line
 
 # Paires OTC uniquement (demande de l'utilisateur, 2026-12-25)
@@ -702,7 +702,12 @@ async def run(args) -> None:
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
                 if args.hourly:
                     # Mode test : on garde le candidat, le meilleur de la minute part après la lecture des paires
-                    candidates.append((rank(asset, sig), asset, sig, make_text, img_job, timing))
+                    q = clarity(closed, sig.setups, tf)
+                    if q < MIN_CLARITY:
+                        print(f"{asset} {sig.direction} écarté : figure pas assez nette ({q:.2f} < {MIN_CLARITY})", flush=True)
+                        continue
+                    # Le marché où la figure est la plus nette passe d'abord, puis le classement habituel
+                    candidates.append(((-q,) + rank(asset, sig), asset, sig, make_text, img_job, timing))
                     continue
                 keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
                                                      f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing, tidy(asset))))

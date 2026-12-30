@@ -73,7 +73,7 @@ python -m pobot.live --timeframe 60
 - À chaque clôture de bougie, chaque actif est scanné.
 - **Minuterie** : chaque signal indique la bougie sur laquelle entrer (celle qui vient de s'ouvrir), l'heure
   limite d'entrée et l'heure de fin du trade, à l'heure de ton ordinateur. Sur Telegram, la légende se met à
-  jour toutes les 2 secondes (« il reste 7 s ») puis passe à « TROP TARD » après la limite. La limite est de
+  jour (« encore 7 s ») puis passe à « TROP TARD » après la limite. La limite est de
   10 s après l'ouverture de la bougie (`--entry-window 10`). Un signal calculé après la limite n'est pas envoyé.
 - Seuls les setups **gardés pour cet actif** déclenchent un signal (`--all-setups` pour tout voir, en démo).
 - Le message indique la réussite **sur périodes jamais vues** de chaque setup détecté, sur ce marché
@@ -82,16 +82,26 @@ python -m pobot.live --timeframe 60
   (mise `--stake 1` % du capital). À **−10 %** (`--daily-stop`), il s'arrête pour la journée.
 - Si deux setups donnent des directions opposées, aucun signal.
 - Filtres des documents appliqués : pas de marché plat, pas de bougie énorme (marché qui fluctue trop),
-  pas de doji ni de marteau dans le pattern, tendance « grande et petite dans le même sens » (EMA 50 et
-  EMA 200) quand le setup l'exige.
+  pas de doji dans le pattern, pas de marteau en bougie signal quand Roodensly le demande, et le marché
+  exigé par chaque setup (range, zone de support ou résistance, tendance « grande et petite dans le même
+  sens »). Ce marché est noté dans `market`, à la fin de `pobot/patterns.py`.
+- Une simple suite de couleurs (SEQ_BULL/SEQ_BEAR) s'efface devant un setup plus précis de sens opposé.
 - Les news ne sont pas filtrées automatiquement : évite de trader autour des annonces.
+
+## Boutons Telegram
+
+En bas de la discussion (et dans le bouton Menu) : **Start** et **Stop** pour recevoir ou couper les signaux,
+**Bilan** pour les résultats des signaux reçus depuis le démarrage du robot, **État** pour les paires, leur gain
+et les setups du moment, **Aide** pour lire un signal. Actifs avec `--hourly --send-setups`.
+Les textes et les boutons sont dans `pobot/ui.py`, l'image dans `pobot/image.py`.
 
 ## Pré-alerte
 
 20 s avant la clôture de chaque bougie, le robot analyse la bougie en cours comme si elle était finie. S'il
 voit un signal probable, il envoie « ⏳ PRÉPARE-TOI » sur Telegram (ce n'est pas un signal d'entrée). À la
-clôture, ce message devient « ✅ CONFIRMÉ » (et le vrai signal « ENTRE MAINTENANT » part dans un nouveau
-message, donc avec notification) ou « ❌ ANNULÉ ». Réglage : `--prealert 20` (0 pour désactiver).
+clôture, le vrai signal « ENTRE MAINTENANT » part dans un nouveau message (donc avec notification) et la
+pré-alerte est effacée. Sinon elle devient « ✖️ ANNULÉ » (signal disparu à la clôture) ou « ➖ LAISSE PASSER »
+(un signal mieux classé est parti à la même minute). Réglage : `--prealert 20` (0 pour désactiver).
 Les pré-alertes et leur confirmation sont notées dans `enregistrements/journal_prealertes.csv` ; le
 journal des signaux et le backtest ne comptent que les signaux confirmés. La limite d'entrée reste 10 s.
 
@@ -117,11 +127,13 @@ désactiver). Envoie ce fichier dans le projet pour faire le backtest sur les vr
 
 `pobot/patterns.py` contient un détecteur par setup, avec sa description. UG = Ultimate Guide,
 R = Roodensly, Q = QUOTEX, SR = rebond sur support ou résistance déjà testé, EMA_BUY/EMA_SELL =
-croisement EMA 3 / EMA 10 filtré par le stochastique (14, 3, 3 ; seuils 80/20), SEQ_BULL/SEQ_BEAR = séquences de couleurs. Non codés : Sureshot 10
-(« remplir la mèche », trop subjectif), QUOTEX 11 (bougies de 30 s) et QUOTEX 24 (marché réel). QUOTEX 14,
+croisement EMA 3 / EMA 10 filtré par le stochastique (14, 3, 3 ; seuils 80/20), SEQ_BULL/SEQ_BEAR = séquences de couleurs. Non codés : QUOTEX 11 (bougies de 30 s) et QUOTEX 24 (marché réel). QUOTEX 14,
 20 et 21 sont déjà couverts par UG1, R20 et R19 ; Q15 couvre aussi QUOTEX 13. Les interprétations des
 passages ambigus sont notées dans le code. Aucun setup QUOTEX n'est encore validé par un backtest, et
 certains contredisent les autres : dans ce cas, le robot n'envoie rien.
+
+`setup_stats.json` (taux affichés dans les signaux) se recalcule avec `python -m pobot.stats_documents`, lancé par
+le workflow « Taux par setup » à la main, ou quand ce script change sur une branche : à relancer après toute modification des détecteurs.
 
 ## Tests
 

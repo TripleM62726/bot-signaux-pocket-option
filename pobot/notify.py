@@ -11,6 +11,8 @@ import urllib.request
 import uuid
 from typing import Optional
 
+from .ui import COMMANDS, KEYBOARD, Html, plain
+
 
 def _multipart(fields: dict, file_field: str, file_path: str, filename: str = "signal.png",
                content_type: str = "image/png"):
@@ -26,6 +28,11 @@ def _multipart(fields: dict, file_field: str, file_path: str, filename: str = "s
     )
     parts.append(f"--{boundary}--\r\n".encode())
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def _fmt(text: str) -> dict:
+    """Les textes de ui.py (type Html) sont mis en forme par Telegram ; les autres partent tels quels."""
+    return {"parse_mode": "HTML"} if isinstance(text, Html) else {}
 
 
 class Notifier:
@@ -48,13 +55,20 @@ class Notifier:
     # Limite volontaire, sous celle de Telegram (environ 20 messages par minute vers une même discussion ;
     # au-delà Telegram bloque le robot, parfois pendant des heures). Les modifications comptent aussi.
     MAX_PER_MIN = 15
+    MAX_DELETES_WHEN = 12  # ranger une pré-alerte passe avant les minuteries, jamais avant un nouveau message
     MAX_EDITS_WHEN = 8  # une minuterie n'est mise à jour que s'il reste beaucoup de marge
+
+    @staticmethod
+    def _minor(method: str) -> bool:
+        """Modifications et effacements : jamais prioritaires sur un nouveau message."""
+        return method.startswith(("edit", "delete"))
 
     def _budget_ok(self, method: str) -> bool:
         now = time.time()
         while self._sent and now - self._sent[0] > 60:
             self._sent.popleft()
-        limit = self.MAX_EDITS_WHEN if method.startswith("edit") else self.MAX_PER_MIN
+        limit = (self.MAX_DELETES_WHEN if method.startswith("delete") else
+                 self.MAX_EDITS_WHEN if self._minor(method) else self.MAX_PER_MIN)
         return len(self._sent) < limit
 
     def _notes(self) -> None:
@@ -82,10 +96,10 @@ class Notifier:
         if time.time() < self.blocked_until:
             self.dropped += 1
             raise RuntimeError(f"Telegram en pause (limite d'envoi) encore {int(self.blocked_until - time.time())} s")
-        if not method.startswith("edit"):
+        if not self._minor(method):
             self._notes()
         if not self._budget_ok(method):
-            if not method.startswith("edit"):
+            if not self._minor(method):
                 self.skipped += 1
             raise RuntimeError("message sauté (limite de 15 messages par minute)")
         self._sent.append(time.time())
@@ -118,11 +132,12 @@ class Notifier:
             raise RuntimeError(f"HTTP {e.code} {desc}".strip()) from None
 
     def check(self) -> Optional[str]:
-        """Envoie un message de test. Renvoie None si Telegram marche, sinon l'explication du problème."""
+        """Vérifie Telegram sans rien écrire dans la discussion (« en train d'écrire »). None si tout marche,
+        sinon l'explication du problème."""
         if not self.enabled:
             return "TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID manquant dans .env"
         try:
-            self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": "✅ Robot connecté à Telegram"}).encode(),
+            self._call("sendChatAction", json.dumps({"chat_id": self.chat_id, "action": "typing"}).encode(),
                        "application/json")
             return None
         except Exception as e:
@@ -134,16 +149,25 @@ class Notifier:
                 msg += " → TELEGRAM_BOT_TOKEN incorrect : recopie le token donné par @BotFather."
             return msg
 
-    KEYBOARD = {"keyboard": [[{"text": "▶️ Start"}, {"text": "⏸ Stop"}]], "resize_keyboard": True, "is_persistent": True}
-
-    def send_keyboard(self, text: str) -> None:
-        """Message avec les boutons Start / Stop affichés en bas de la discussion."""
+    def set_menu(self) -> None:
+        """Remplit le bouton « Menu » de Telegram avec les commandes du robot."""
         if not self.enabled:
-            print(text, flush=True)
             return
         try:
-            self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": text,
-                                                  "reply_markup": self.KEYBOARD}).encode(), "application/json")
+            body = {"commands": [{"command": c, "description": d} for c, d in COMMANDS]}
+            self._http("setMyCommands", json.dumps(body).encode(), "application/json")
+        except Exception:
+            pass  # les boutons du bas suffisent
+
+    def send_keyboard(self, text: str, silent: bool = False) -> None:
+        """Message avec les boutons affichés en bas de la discussion. silent : sans sonnerie (relances du robot)."""
+        if not self.enabled:
+            print(plain(text), flush=True)
+            return
+        try:
+            self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": text, "reply_markup": KEYBOARD,
+                                                  "disable_notification": silent, **_fmt(text)}).encode(),
+                       "application/json")
         except Exception as e:
             print(f"Envoi Telegram échoué : {str(e).replace(self.token or chr(0), '***')}", flush=True)
 
@@ -151,7 +175,7 @@ class Notifier:
         """Messages reçus par le bot (boutons appuyés). Attente longue : ne compte pas dans la limite d'envoi."""
         if not self.enabled:
             return []
-        body = {"timeout": wait, "allowed_updates": ["message"]}
+        body = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
         if offset is not None:
             body["offset"] = offset
         req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/getUpdates",
@@ -165,21 +189,21 @@ class Notifier:
     def send(self, text: str, image_path: Optional[str] = None) -> Optional[int]:
         """Envoie le message (avec image si fournie). Renvoie l'identifiant Telegram du message."""
         if not self.enabled:
-            print(text + (f"\n[image : {image_path}]" if image_path else ""), flush=True)
+            print(plain(text) + (f"\n[image : {image_path}]" if image_path else ""), flush=True)
             return None
         try:
             if image_path:
-                body, ctype = _multipart({"chat_id": self.chat_id, "caption": text}, "photo", image_path)
+                body, ctype = _multipart({"chat_id": self.chat_id, "caption": text, **_fmt(text)}, "photo", image_path)
                 res = self._call("sendPhoto", body, ctype)
             else:
-                res = self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": text}).encode(),
+                res = self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": text, **_fmt(text)}).encode(),
                                  "application/json")
             return (res or {}).get("result", {}).get("message_id")
         except Exception as e:  # on ne bloque jamais le robot pour une alerte ratée
             msg = str(e).replace(self.token or chr(0), '***')
             if "sauté" in msg or "en pause" in msg:
                 return None  # compté et signalé plus tard dans un message de rattrapage
-            print(f"Envoi Telegram échoué : {msg}\n{text}", flush=True)
+            print(f"Envoi Telegram échoué : {msg}\n{plain(text)}", flush=True)
             return None
 
     def send_file(self, path: str, caption: str = "") -> bool:
@@ -198,12 +222,46 @@ class Notifier:
             print(f"Envoi du fichier sur Telegram échoué : {e}", flush=True)
             return False
 
+    def delete(self, message_id: Optional[int]) -> None:
+        """Efface un message du robot (pré-alerte remplacée par le signal). Compte comme une modification."""
+        if not self.enabled or message_id is None:
+            return
+        try:
+            self._call("deleteMessage", json.dumps({"chat_id": self.chat_id, "message_id": message_id}).encode(),
+                       "application/json")
+        except Exception:
+            pass
+
+    def send_inline(self, text: str, markup: dict) -> None:
+        """Message avec des boutons dans le message (liste des paires)."""
+        if not self.enabled:
+            print(plain(text), flush=True)
+            return
+        try:
+            self._call("sendMessage", json.dumps({"chat_id": self.chat_id, "text": text, "reply_markup": markup,
+                                                  **_fmt(text)}).encode(), "application/json")
+        except Exception as e:
+            print(f"Envoi Telegram échoué : {str(e).replace(self.token or chr(0), '***')}", flush=True)
+
+    def answer_button(self, callback_id: str, text: str, message_id: Optional[int] = None,
+                      markup: Optional[dict] = None) -> None:
+        """Réponse à un bouton du message : petite bulle + mise à jour des cases cochées (hors limite d'envoi)."""
+        for method, body in (("answerCallbackQuery", {"callback_query_id": callback_id, "text": text}),
+                             ("editMessageReplyMarkup", {"chat_id": self.chat_id, "message_id": message_id,
+                                                         "reply_markup": markup})):
+            if method == "editMessageReplyMarkup" and (message_id is None or markup is None):
+                continue
+            try:
+                self._http(method, json.dumps(body).encode(), "application/json")
+            except Exception:
+                pass
+
     def edit_text(self, message_id: Optional[int], text: str) -> None:
         """Modifie le texte d'un message déjà envoyé (minuterie, pré-alerte confirmée ou annulée)."""
         if not self.enabled or message_id is None:
             return
         try:
-            body = json.dumps({"chat_id": self.chat_id, "message_id": message_id, "text": text}).encode()
+            body = json.dumps({"chat_id": self.chat_id, "message_id": message_id, "text": text, **_fmt(text)}).encode()
             self._call("editMessageText", body, "application/json")
         except Exception:
             pass
@@ -217,7 +275,7 @@ class Notifier:
             return
         self._last_edit = time.time()
         try:
-            body = json.dumps({"chat_id": self.chat_id, "message_id": message_id, "caption": text}).encode()
+            body = json.dumps({"chat_id": self.chat_id, "message_id": message_id, "caption": text, **_fmt(text)}).encode()
             self._call("editMessageCaption", body, "application/json")
         except Exception:
             pass  # une minuterie ratée n'est pas grave

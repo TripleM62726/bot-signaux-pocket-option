@@ -27,7 +27,9 @@ class Setup:
     detect: Detector
     lookback: int  # nombre de bougies qui forment le pattern
     allow_doji: bool = False
-    allow_hammer: bool = False  # la bougie signal peut être un marteau (setups à longue mèche)
+    allow_hammer: bool = True  # False : le document dit d'éviter les marteaux (Roodensly, sauf familles 3, 4, 10 et 11)
+    market: tuple = ()  # marché demandé par le document : "range", "snr", "trend" (voir engine.market_ok)
+    weak: bool = False  # simple suite de couleurs : ne peut pas annuler un setup plus précis
 
 
 def colors(cs: Sequence[Candle]) -> str:
@@ -135,6 +137,17 @@ def ug9(cs, ctx):
         return None
     if brk.green and brk.close > lv >= brk.open - ctx.touch_tol and rev.close <= rev.open and conf.red and conf.close < lv:
         return PUT
+    return None
+
+
+def ug10(cs, ctx):
+    """La bougie laisse une grande mèche ; la suivante vient la remplir. Figure : rouge à longue mèche basse -> PUT.
+    Interprétation : grande mèche = au moins 2 fois le corps ; le miroir (verte à longue mèche haute) donne CALL."""
+    c = cs[-1]
+    if c.red and c.lower_wick >= 2 * c.body and c.lower_wick > c.upper_wick:
+        return PUT
+    if c.green and c.upper_wick >= 2 * c.body and c.upper_wick > c.lower_wick:
+        return CALL
     return None
 
 
@@ -328,14 +341,14 @@ def r18(cs, ctx):
 def r19(cs, ctx):
     """Marché haussier ; après une verte, rouge B1, puis verte B2 qui ne casse pas B1 et clôture sous l'ouverture de B1."""
     g, b1, b2 = cs[-3:]
-    if ctx.trend == 1 and g.green and b1.red and b2.green and b2.high <= b1.high and b2.close < b1.open:
+    if ctx.trend == 1 and g.green and b1.red and b2.green and b2.high <= b1.high + ctx.touch_tol and b2.close < b1.open:
         return CALL
     return None
 
 
 def r20(cs, ctx):
     r, b1, b2 = cs[-3:]
-    if ctx.trend == -1 and r.red and b1.green and b2.red and b2.low >= b1.low and b2.close > b1.open:
+    if ctx.trend == -1 and r.red and b1.green and b2.red and b2.low >= b1.low - ctx.touch_tol and b2.close > b1.open:
         return PUT
     return None
 
@@ -388,9 +401,11 @@ def r26(cs, ctx):
 
 
 def r27(cs, ctx):
-    """B1 verte saine ; 3 rouges restent dans la boîte de B1 sans casser son bas ; la suivante englobe tout et clôture au-dessus de B1."""
+    """B1 verte saine ; le corps des 3 rouges reste dans la boîte de B1 (les mèches peuvent dépasser, comme sur la
+    figure) ; la suivante englobe tout et clôture au-dessus de B1."""
     b1, inside, d = cs[-5], cs[-4:-1], cs[-1]
-    if b1.green and not is_doji(b1) and colors(inside) == "RRR" and all(c.low >= b1.open - ctx.touch_tol and c.high <= b1.high for c in inside):
+    if b1.green and not is_doji(b1) and colors(inside) == "RRR" and all(
+            c.bottom >= b1.open - ctx.touch_tol and c.top <= b1.close + ctx.touch_tol for c in inside):
         if d.green and d.close > b1.high and d.open <= min(c.bottom for c in inside):
             return CALL
     return None
@@ -398,7 +413,8 @@ def r27(cs, ctx):
 
 def r28(cs, ctx):
     b1, inside, d = cs[-5], cs[-4:-1], cs[-1]
-    if b1.red and not is_doji(b1) and colors(inside) == "GGG" and all(c.high <= b1.open + ctx.touch_tol and c.low >= b1.low for c in inside):
+    if b1.red and not is_doji(b1) and colors(inside) == "GGG" and all(
+            c.top <= b1.open + ctx.touch_tol and c.bottom >= b1.close - ctx.touch_tol for c in inside):
         if d.red and d.close < b1.low and d.open >= max(c.top for c in inside):
             return PUT
     return None
@@ -419,25 +435,25 @@ def r30(cs, ctx):
     return None
 
 
-BULL_SEQ = ("GGGRG", "GRRG", "RGRG", "GGRG")
-BEAR_SEQ = ("RRRGR", "RGGR", "GRGR", "RRGR")
+# La dernière lettre de GRRG, RGGR... est la bougie à prendre : les figures ne montrent que les premières,
+# suivies de la flèche. GGGRG et RRRGR sont déjà compris dans GGRG et RRGR.
+BULL_SEQ = ("GRR", "RGR", "GGR")
+BEAR_SEQ = ("RGG", "GRG", "RRG")
 
 
 def seq_bull(cs, ctx):
-    """Séquences haussières de la dernière page : GRRG / RGRG / GGRG / GGGRG."""
-    tail = colors(cs[-5:])
-    return CALL if any(tail.endswith(s) for s in BULL_SEQ) else None
+    """Séquences haussières de la dernière page, GRRG / RGRG / GGRG / GGGRG : achat avant la dernière bougie."""
+    return CALL if colors(cs[-3:]) in BULL_SEQ else None
 
 
 def seq_bear(cs, ctx):
-    """Séquences baissières : RGGR / GRGR / RRGR / RRRGR."""
-    tail = colors(cs[-5:])
-    return PUT if any(tail.endswith(s) for s in BEAR_SEQ) else None
+    """Séquences baissières, RGGR / GRGR / RRGR / RRRGR : vente avant la dernière bougie."""
+    return PUT if colors(cs[-3:]) in BEAR_SEQ else None
 
 
 # ---------------------------------------------------------------- QUOTEX
 # Écartés : 11 (bougies de 30 s), 24 (marché réel), 12 (page absente du PDF).
-# Déjà couverts : 14 = UG1, 20 = R20, 21 = R19, 2e figure du 6 = SEQ_BULL.
+# Déjà couverts : 14 = UG1, 20 = R20, 21 = R19.
 LONG_WICK = 0.5  # « longue mèche » : au moins la moitié du corps
 
 
@@ -498,9 +514,10 @@ def q4(cs, ctx):
 
 
 def q5(cs, ctx):
-    """Range ; 2 rouges à longue mèche basse, la 2e ne dépasse pas le haut de la 1re, puis 1 verte."""
+    """Range ; 2 rouges à longue mèche basse, la 2e ne dépasse pas le haut de la 1re, puis 1 verte.
+    Mèche d'au moins 40 % du corps : celle de la 1re rouge fait 42 % sur la figure."""
     a, b, c = cs[-3:]
-    if ctx.trend == 0 and colors([a, b, c]) == "RRG" and b.high <= a.high and all(x.lower_wick >= LONG_WICK * x.body for x in (a, b)):
+    if ctx.trend == 0 and colors([a, b, c]) == "RRG" and b.high <= a.high and all(x.lower_wick >= 0.4 * x.body for x in (a, b)):
         return PUT
     return None
 
@@ -740,49 +757,50 @@ SETUPS: List[Setup] = [
     Setup("UG7", "Ultimate Guide", "GRGR + GG + rouge de confirmation", ug7, 7),
     Setup("UG8", "Ultimate Guide", "Fausse cassure du support", ug8, 3),
     Setup("UG9", "Ultimate Guide", "Fausse cassure de la résistance", ug9, 3),
-    Setup("R1", "Roodensly", "Cassure SNR haussière", r1, 2),
-    Setup("R2", "Roodensly", "Cassure SNR baissière", r2, 2),
-    Setup("R3", "Roodensly", "4 rouges, B1+B2+B3 = B4", r3, 4),
-    Setup("R4", "Roodensly", "4 vertes, B1+B2+B3 = B4", r4, 4),
-    Setup("R5", "Roodensly", "Doji sur SNR, clôture au-dessus", r5, 1, allow_doji=True),
-    Setup("R6", "Roodensly", "Doji sur SNR, clôture dessous", r6, 1, allow_doji=True),
+    Setup("UG10", "Ultimate Guide", "Grande mèche à remplir", ug10, 1),
+    Setup("R1", "Roodensly", "Cassure SNR haussière", r1, 2, allow_hammer=False),
+    Setup("R2", "Roodensly", "Cassure SNR baissière", r2, 2, allow_hammer=False),
+    Setup("R3", "Roodensly", "4 rouges, B1+B2+B3 = B4", r3, 4, allow_hammer=False, market=("snr",)),
+    Setup("R4", "Roodensly", "4 vertes, B1+B2+B3 = B4", r4, 4, allow_hammer=False, market=("snr",)),
+    Setup("R5", "Roodensly", "Doji sur SNR, clôture au-dessus", r5, 1, allow_doji=True, market=("range",)),
+    Setup("R6", "Roodensly", "Doji sur SNR, clôture dessous", r6, 1, allow_doji=True, market=("range",)),
     Setup("R7", "Roodensly", "Retest haussier du SNR", r7, 3),
     Setup("R8", "Roodensly", "Retest baissier du SNR", r8, 3),
-    Setup("R9", "Roodensly", "Boîte de 2 vertes avalée", r9, 3),
-    Setup("R10", "Roodensly", "Boîte de 2 rouges avalée", r10, 3),
-    Setup("R11", "Roodensly", "Toupie puis retest du haut de B1", r11, 4),
-    Setup("R12", "Roodensly", "Toupie puis retest du bas de B1", r12, 4),
-    Setup("R13", "Roodensly", "Cassure SNR haussière puis retour au niveau", r13, 2),
-    Setup("R14", "Roodensly", "Cassure SNR baissière puis retour au niveau", r14, 2),
-    Setup("R15", "Roodensly", "Fausse cassure du bas de boîte", r15, 1),
-    Setup("R16", "Roodensly", "Fausse cassure du haut de boîte", r16, 1),
-    Setup("R17", "Roodensly", "3 rouges décroissantes avalées", r17, 4),
-    Setup("R18", "Roodensly", "3 vertes décroissantes avalées", r18, 4),
+    Setup("R9", "Roodensly", "Boîte de 2 vertes avalée", r9, 3, allow_hammer=False, market=("range",)),
+    Setup("R10", "Roodensly", "Boîte de 2 rouges avalée", r10, 3, allow_hammer=False, market=("range",)),
+    Setup("R11", "Roodensly", "Toupie puis retest du haut de B1", r11, 4, allow_hammer=False, market=("snr", "trend")),
+    Setup("R12", "Roodensly", "Toupie puis retest du bas de B1", r12, 4, allow_hammer=False, market=("snr", "trend")),
+    Setup("R13", "Roodensly", "Cassure SNR haussière puis retour au niveau", r13, 2, allow_hammer=False),
+    Setup("R14", "Roodensly", "Cassure SNR baissière puis retour au niveau", r14, 2, allow_hammer=False),
+    Setup("R15", "Roodensly", "Fausse cassure du bas de boîte", r15, 1, allow_hammer=False, market=("range",)),
+    Setup("R16", "Roodensly", "Fausse cassure du haut de boîte", r16, 1, allow_hammer=False, market=("range",)),
+    Setup("R17", "Roodensly", "3 rouges décroissantes avalées", r17, 4, allow_hammer=False, market=("snr", "range")),
+    Setup("R18", "Roodensly", "3 vertes décroissantes avalées", r18, 4, allow_hammer=False, market=("snr", "range")),
     Setup("R19", "Roodensly", "Continuation haussière", r19, 3),
     Setup("R20", "Roodensly", "Continuation baissière", r20, 3),
-    Setup("R21", "Roodensly", "Rejet à 50 % d'une verte", r21, 2),
-    Setup("R22", "Roodensly", "Rejet à 50 % d'une rouge", r22, 2),
-    Setup("R23", "Roodensly", "Rouge qui englobe 3 vertes", r23, 4),
-    Setup("R24", "Roodensly", "Verte qui englobe 3 rouges", r24, 4),
-    Setup("R25", "Roodensly", "Englobante haussière + pullback", r25, 3),
-    Setup("R26", "Roodensly", "Englobante baissière + pullback", r26, 3),
-    Setup("R27", "Roodensly", "Boîte haussière avalée", r27, 5),
-    Setup("R28", "Roodensly", "Boîte baissière avalée", r28, 5),
-    Setup("R29", "Roodensly", "R-G-R, clôture = ouverture de B1", r29, 3),
-    Setup("R30", "Roodensly", "G-R-G, clôture = ouverture de B1", r30, 3),
-    Setup("SEQ_BULL", "Roodensly", "Séquence GRRG / RGRG / GGRG / GGGRG", seq_bull, 5),
-    Setup("SEQ_BEAR", "Roodensly", "Séquence RGGR / GRGR / RRGR / RRRGR", seq_bear, 5),
+    Setup("R21", "Roodensly", "Rejet à 50 % d'une verte", r21, 2, market=("snr", "range")),
+    Setup("R22", "Roodensly", "Rejet à 50 % d'une rouge", r22, 2, market=("snr", "range")),
+    Setup("R23", "Roodensly", "Rouge qui englobe 3 vertes", r23, 4, allow_hammer=False, market=("range",)),
+    Setup("R24", "Roodensly", "Verte qui englobe 3 rouges", r24, 4, allow_hammer=False, market=("range",)),
+    Setup("R25", "Roodensly", "Englobante haussière + pullback", r25, 3, allow_hammer=False, market=("snr", "range")),
+    Setup("R26", "Roodensly", "Englobante baissière + pullback", r26, 3, allow_hammer=False, market=("snr", "range")),
+    Setup("R27", "Roodensly", "Boîte haussière avalée", r27, 5, allow_hammer=False, market=("range",)),
+    Setup("R28", "Roodensly", "Boîte baissière avalée", r28, 5, allow_hammer=False, market=("range",)),
+    Setup("R29", "Roodensly", "R-G-R, clôture = ouverture de B1", r29, 3, allow_hammer=False, market=("range",)),
+    Setup("R30", "Roodensly", "G-R-G, clôture = ouverture de B1", r30, 3, allow_hammer=False, market=("range",)),
+    Setup("SEQ_BULL", "Roodensly", "Séquence GRRG / RGRG / GGRG / GGGRG", seq_bull, 3, weak=True),
+    Setup("SEQ_BEAR", "Roodensly", "Séquence RGGR / GRGR / RRGR / RRRGR", seq_bear, 3, weak=True),
     Setup("Q1", "QUOTEX", "8 bougies de même couleur dans la tendance", q1, 8),
     Setup("Q2", "QUOTEX", "Rejet de la résistance (V V R)", q2, 3),
-    Setup("Q3", "QUOTEX", "V R V à longue mèche basse, en range", q3, 3, allow_hammer=True),
+    Setup("Q3", "QUOTEX", "V R V à longue mèche basse, en range", q3, 3),
     Setup("Q4", "QUOTEX", "Rouge à longue mèche basse puis verte", q4, 2),
     Setup("Q5", "QUOTEX", "2 rouges à longues mèches puis verte, en range", q5, 3),
     Setup("Q6", "QUOTEX", "Rouge, verte, rouge", q6, 3),
     Setup("Q7", "QUOTEX", "1 rouge puis 2 vertes normales", q7, 3),
     Setup("Q8", "QUOTEX", "1 verte puis 2 rouges normales", q8, 3),
-    Setup("Q9", "QUOTEX", "3 vertes puis rouge à longue mèche basse", q9, 4, allow_hammer=True),
-    Setup("Q10H", "QUOTEX", "3 rouges puis verte à longue mèche haute", q10h, 4, allow_hammer=True),
-    Setup("Q10B", "QUOTEX", "3 rouges puis verte à longue mèche basse", q10b, 4, allow_hammer=True),
+    Setup("Q9", "QUOTEX", "3 vertes puis rouge à longue mèche basse", q9, 4),
+    Setup("Q10H", "QUOTEX", "3 rouges puis verte à longue mèche haute", q10h, 4),
+    Setup("Q10B", "QUOTEX", "3 rouges puis verte à longue mèche basse", q10b, 4),
     Setup("Q15", "QUOTEX", "Retour en V qui casse la ligne de départ", q15, 1),
     Setup("Q16", "QUOTEX", "Tendance haussière, 3-4 vertes puis 1 rouge", q16, 4),
     Setup("Q17", "QUOTEX", "Tendance baissière, 3-4 rouges puis 1 verte", q17, 4),
@@ -792,8 +810,8 @@ SETUPS: List[Setup] = [
     Setup("Q23", "QUOTEX", "Tendance baissière, 3-5 rouges puis petite verte", q23, 4),
     Setup("Q25", "QUOTEX", "Doji ou petite rouge, rouge, grande verte", q25, 3, allow_doji=True),
     Setup("Q26", "QUOTEX", "3 vertes qui rétrécissent puis 2 petites rouges", q26, 5, allow_doji=True),
-    Setup("SR1", "Support-résistance", "Rebond sur un support déjà testé", sr1, 1, allow_hammer=True),
-    Setup("SR2", "Support-résistance", "Rejet d'une résistance déjà testée", sr2, 1, allow_hammer=True),
+    Setup("SR1", "Support-résistance", "Rebond sur un support déjà testé", sr1, 1),
+    Setup("SR2", "Support-résistance", "Rejet d'une résistance déjà testée", sr2, 1),
     # allow_doji : la règle « pas de doji » vient des PDF, pas de cette stratégie
     Setup("EMA_BUY", "EMA 3/10 + stochastique", "EMA 3 passe au-dessus de l'EMA 10", ema_buy, 1, allow_doji=True),
     Setup("EMA_SELL", "EMA 3/10 + stochastique", "EMA 3 passe sous l'EMA 10", ema_sell, 1, allow_doji=True),

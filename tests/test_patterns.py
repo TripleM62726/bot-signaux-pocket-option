@@ -54,9 +54,16 @@ def test_r21_half_rejection():
     assert det("R21", cs) == "CALL"
 
 
-def test_sequences():
-    assert det("SEQ_BULL", seq((0, 1), (1, 2), (2, 1), (1, 0.5), (0.5, 1))) == "CALL"  # ..GRRG
-    assert det("SEQ_BEAR", seq((0, 1), (1, 0), (0, 1), (1, 2), (2, 1))) == "PUT"  # ..RGGR
+def test_sequences_enter_on_the_last_letter():
+    for tail in ("GRR", "RGR", "GGR"):  # GRRG, RGRG, GGRG : achat avant la dernière bougie
+        assert det("SEQ_BULL", colored(tail)) == "CALL" and det("SEQ_BEAR", colored(tail)) is None
+    for tail in ("RGG", "GRG", "RRG"):
+        assert det("SEQ_BEAR", colored(tail)) == "PUT" and det("SEQ_BULL", colored(tail)) is None
+    assert det("SEQ_BULL", colored("RRR")) is None and det("SEQ_BEAR", colored("GGG")) is None
+
+
+def colored(text):
+    return seq(*((1, 2) if x == "G" else (2, 1) for x in text))
 
 
 def _random_walk(n, seed=1):
@@ -91,7 +98,9 @@ def test_image(tmp_path):
 def test_timer_and_countdown():
     import asyncio, time
     from pobot.engine import Signal
-    from pobot.live import DayRisk, Timing, caption, countdown, timer_line
+    from pobot import ui
+    from pobot.live import Timing, countdown
+    from pobot.ui import timer_line
 
     now = int(time.time())
     sig = Signal(now - 60, "CALL", ["R3"])  # la bougie signal vient de se fermer
@@ -99,9 +108,15 @@ def test_timer_and_countdown():
     assert t.entry_start == now and t.deadline == now + 3 and t.expiry == now + 60
     assert "ENTRE MAINTENANT" in timer_line(t, now)
     assert "TROP TARD" in timer_line(t, now + 5)
-    risk = DayRisk(1, 0.85, 10)
-    risk.roll()
-    assert "⏱" in caption("EURUSD_otc", sig, 60, risk, [None], t, now)
+    text = ui.signal("EURUSD_otc", sig, 60, 1, [None], t, now, payout=92)
+    assert text.startswith("🟢 <b>BUY") and "EUR/USD OTC" in text and "⏱" in text and "92 %" in text
+    assert "non validée" in text and "<b>" not in ui.plain(text)
+    from pobot.stats import SetupScore
+    known = lambda w: ui.signal("EURUSD_otc", sig, 60, 1, [SetupScore("R3", w, 900, "marché", True)], t, now, payout=92)
+    assert "R3 50,3 %" in known(.503) and "plus de 52,1 %" in known(.503) and "démo" not in known(.56)
+
+    few = ui.signal("EURUSD_otc", sig, 60, 1, [SetupScore("R18", .564, 234, "global", False)], t, now, payout=92)
+    assert "Trop peu de trades" in few
 
     class FakeNotifier:
         def __init__(self):
@@ -150,7 +165,7 @@ def test_fast_profile_starts_with_95_candles():
 
 
 def test_prealert_text_and_journal(tmp_path):
-    from pobot.live import prealert_text
+    from pobot.ui import prealert as prealert_text
     from pobot.recorder import Recorder
     assert "PRÉPARE-TOI" in prealert_text("EURUSD_otc", "CALL", 1700000040)
     assert "CONFIRMÉ" in prealert_text("EURUSD_otc", "CALL", 1700000040, "ok")
@@ -252,10 +267,47 @@ def test_quotex_big_candle_doji_and_shrinking():
     assert det("Q26", seq((1, 3), (3, 4.5), (4.5, 5.5), (5.5, 4.7), (4.7, 4.6)), r) == "CALL"
 
 
-def test_long_wick_setups_accept_hammer():
+def test_hammer_refused_only_where_the_document_says_so():
     from pobot.engine import pattern_ok
     cs = seq((1, 2), (2, 3), (3, 4)) + [C(4, 3.7, lo=2.9)]
-    assert pattern_ok(cs, SETUPS_BY_ID["Q9"]) and not pattern_ok(cs, SETUPS_BY_ID["Q16"])
+    for sid in ("Q9", "Q16", "UG6", "UG7", "R7", "R19", "R21", "R22"):
+        assert pattern_ok(cs, SETUPS_BY_ID[sid]), sid
+    for sid in ("R1", "R3", "R9", "R25", "R27"):
+        assert not pattern_ok(cs, SETUPS_BY_ID[sid]), sid
+
+
+def test_figures_with_wicks_outside():
+    """Figures 19, 27 et 28 de Roodensly : les mèches peuvent dépasser un peu, pas les corps."""
+    assert det("R19", [C(8, 10), C(10, 9, hi=10.1), C(9, 9.5, hi=10.2)]) == "CALL"
+    assert det("R19", [C(8, 10), C(10, 9, hi=10.1), C(9, 9.5, hi=10.5)]) is None
+    box = [C(10, 14), C(13.8, 13, hi=14.6), C(13, 12), C(12, 10.5, lo=9.5), C(10.4, 15)]
+    assert det("R27", box) == "CALL"
+    assert det("R28", [Candle(c.ts, 20 - c.open, 20 - c.low, 20 - c.high, 20 - c.close) for c in box]) == "PUT"
+    assert det("R27", box[:3] + [C(12, 9.5), C(9.4, 15)]) is None  # le corps sort de la boîte
+
+
+def test_ug10_wick_to_fill():
+    assert det("UG10", [C(10, 9.5, lo=8)]) == "PUT" and det("UG10", [C(9.5, 10, hi=11.5)]) == "CALL"
+    assert det("UG10", [C(10, 9, lo=8.5)]) is None
+
+
+def test_market_required_by_document():
+    from pobot.engine import detect
+    ctx = lambda trend, *lv: Context(atr=1.0, trend_small=trend, trend_big=trend, levels=list(lv), touch_tol=0.15)
+    r9, r3 = seq((1, 2), (2, 3), (3.1, 0.5)), seq((10, 9), (9, 8.5), (8.5, 8), (8, 6))
+    assert detect(r9, ctx(0), SETUPS_BY_ID["R9"]) == "CALL" and detect(r9, ctx(1), SETUPS_BY_ID["R9"]) is None
+    assert detect(r3, ctx(0, 6.5), SETUPS_BY_ID["R3"]) == "CALL" and detect(r3, ctx(0, 20), SETUPS_BY_ID["R3"]) is None
+    assert detect(r3, ctx(0, 20), SETUPS_BY_ID["R3"], market=False) == "CALL"  # mode R3 réel : règles du test
+    r11 = [C(12, 10), C(10, 9.5, lo=9), C(9.5, 14), C(13.9, 13, lo=12.1)]
+    assert detect(r11, ctx(1, 12.1), SETUPS_BY_ID["R11"]) == "CALL" and detect(r11, ctx(-1, 12.1), SETUPS_BY_ID["R11"]) is None
+
+
+def test_color_sequence_does_not_cancel_a_precise_setup():
+    s = Settings.profile("rapide")
+    ctx = Context(atr=1.6, trend_small=-1, trend_big=-1, touch_tol=0.15)
+    cs = _random_walk(90) + seq((6, 5), (5, 4), (4, 3), (3, 2), (2, 3), (3, 1.8))  # UG4 : vente ; ..RGR : séquence d'achat
+    only = lambda *ids: scan(cs, s, ids, ctx=ctx)
+    assert only("SEQ_BULL").direction == "CALL" and only("SEQ_BULL", "UG4").setups == ["UG4"]
 
 
 def test_support_resistance_bounce():
@@ -288,3 +340,48 @@ def test_ema_cross_with_stochastic(monkeypatch):
     assert det("EMA_BUY", cs[:n - 1]) is None
     monkeypatch.setattr("pobot.patterns.stochastic", lambda c: ([70, 80, 90], 80))  # déjà en surachat
     assert det("EMA_BUY", cs[:n]) is None
+
+
+def test_telegram_ui():
+    from types import SimpleNamespace as NS
+    from pobot import ui
+    assert [ui.action(t) for t in ("▶️ Start", "⏸ Stop", "📊 Bilan", "📡 État", "❓ Aide", "/start", "/etat", "bonjour", None)] == \
+        ["start", "stop", "bilan", "etat", "aide", "start", "etat", None, None]
+    risk = NS(wins=3, losses=2, pnl_pct=0.55)
+    hour = {"key": "2026-12-28 23", "n": 5, "w": 3, "l": 2, "assets": {"GBPUSD_otc": [3, 4]}, "setups": {"R12": [3, 5]}}
+    text = ui.hourly(hour, risk)
+    assert "23 h à 0 h : 60,0 %" in text and "GBP/USD 3/4" in text and text.count("🟩") == 6
+    tally = ui.new_tally(1700000000)
+    assert "Aucun signal" in ui.report(tally, risk, False)
+    for x in (1, 1, -1, 0):
+        ui.tally_add(tally, x)
+    assert "2 ✅ · 1 ❌ · 1 égalité" in ui.results([("GBPUSD_otc", "PUT", 1)], tally)
+    st = ui.status(True, ["R12"], [("GBPUSD_otc", 92), ("AUDCAD_otc", None)], ["0=R11,R1", "22-23=R2"], 5, "1")
+    assert "GBP/USD OTC : 92 %" in st and "0 h à 1 h : R11, R1" in st and "22 h à 0 h : R2" in st
+    # Balises toujours fermées, sinon Telegram refuse le message
+    for t in (text, st, ui.help_text(10), ui.started(True, ["R1"], "1"), ui.switched(False), ui.prealert("X<Y", "PUT", 0)):
+        assert isinstance(t, ui.Html) and len(t) < 4096
+        for tag in ("b", "i"):
+            assert t.count(f"<{tag}>") == t.count(f"</{tag}>")
+    assert "X&lt;Y" in ui.prealert("X<Y", "PUT", 0)
+
+
+def test_notifier_formatting(monkeypatch):
+    import json
+    from pobot import ui
+    from pobot.notify import Notifier
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    calls = []
+    n = Notifier()
+    monkeypatch.setattr(n, "_http", lambda m, b, c: calls.append((m, json.loads(b))) or {"result": {"message_id": 7}})
+    assert n.send("erreur <brute>") == 7 and "parse_mode" not in calls[-1][1]
+    n.send(ui.switched(True))
+    assert calls[-1][1]["parse_mode"] == "HTML"
+    n.send_keyboard(ui.switched(True), silent=True)
+    assert calls[-1][1]["disable_notification"] and calls[-1][1]["reply_markup"] == ui.KEYBOARD
+    n.delete(7)
+    assert calls[-1] == ("deleteMessage", {"chat_id": "1", "message_id": 7})
+    n._sent.extend([__import__("time").time()] * 12)
+    n.delete(7)  # peu de marge : on ne prend pas la place d'un signal
+    assert len(calls) == 4

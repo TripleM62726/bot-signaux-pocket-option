@@ -102,3 +102,21 @@ def clarity(cs, setups, tf: int = 60) -> float:
     agree = min(1.0, len(setups) / 2)
     best = max((_setup_clarity(sid, body, size) for sid in setups), default=0.0)
     return round(best + 0.2 * agree, 3)
+
+
+def r26_filter(cs) -> bool:
+    """Filtre de Mike sur R26 (31/12), même règle que pobot/analyse_filtre_r26.py (« PRINCIPAL ») :
+    la bougie qui suit la grande rouge (B2) clôture au plus au milieu du corps de B2, et ses deux mèches
+    réunies font au plus la moitié de la bougie. Testé : ~54 % sur juillet-décembre 2026, mais 49,7 à 50,4 %
+    sur l'année d'avant : NON validé."""
+    if len(cs) < 2:
+        return False
+    b2, b3 = cs[-2], cs[-1]
+    body2 = abs(b2.close - b2.open)
+    rng3 = b3.high - b3.low
+    if body2 <= 0 or rng3 <= 0:
+        return False
+    sign = 1 if b2.close < b2.open else -1
+    back = sign * (b3.close - b2.close) / body2
+    wick = 1 - abs(b3.close - b3.open) / rng3
+    return back <= 0.5 and wick <= 0.5

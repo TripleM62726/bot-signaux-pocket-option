@@ -23,7 +23,7 @@ from .notify import Notifier
 from .recorder import Recorder
 from .stats import SetupScore, StatsBook
 from . import ui
-from .combos import MIN_CLARITY, R3_ASSETS, R3_MIN_PAYOUT, clarity, r10_combo, r3_real
+from .combos import MIN_CLARITY, R3_ASSETS, R3_MIN_PAYOUT, clarity, r26_filter, r10_combo, r3_real
 from .ui import hm, timer_line
 
 # Paires OTC uniquement (demande de l'utilisateur, 2026-12-25)
@@ -402,7 +402,7 @@ async def run(args) -> None:
         if cs is None:
             return False
         if name == "r26":  # R26 seul (remplace le mode Q3, demande de Mike, 30/12), paires OTC cochées, filtre de gain
-            return chosen(asset) and "R26" in sig.setups \
+            return chosen(asset) and "R26" in sig.setups and r26_filter(cs) \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "r10":  # R10 seul, sans filtre RSI/Momentum/DI (demande de Mike, 30/12), paires OTC cochées, filtre de gain
             return chosen(asset) and "R10" in sig.setups \

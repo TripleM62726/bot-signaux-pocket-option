@@ -296,9 +296,10 @@ MODE_INFO = {
                "Les 3 meilleurs setups de chaque heure (tableau sur 3 mois OTC), sur tes paires cochées.\n"
                "⚠️ Non validé : 50,1 % sur les semaines de contrôle. Reste sur le démo."),
     "r26": ("🔸 <b>Mode R26</b>",
-            "Seuls les signaux R26 partent, sur tes paires OTC cochées.\n"
-            "📊 52,7 % sur 3 761 trades en 6 mois OTC, à peine au-dessus des 52,1 % qu'il faut avec un gain de 92 % : "
-            "non concluant. Reste sur le démo."),
+            "Seuls les signaux R26 partent, avec ton filtre : la verte après la grande rouge reste sous la moitié "
+            "de son corps et ses mèches font au plus la moitié de la bougie.\n"
+            "📊 Avec le filtre : environ 54 % sur juillet-décembre 2026 (820 trades), mais 49,7 à 50,4 % sur l'année "
+            "d'avant (1 600 trades) : non validé. Reste sur le démo."),
     "r10": ("🧪 <b>Mode R10</b>",
             "Tous les signaux R10, sans filtre RSI, Momentum ni DI, sur tes paires OTC cochées.\n"
             "⚠️ <b>Non validé</b> : 50,0 % sur 7 209 trades en 6 mois OTC. Reste sur le démo."),

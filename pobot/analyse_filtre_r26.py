@@ -25,6 +25,7 @@ from datetime import datetime
 
 IDS = ("R26", "R25")
 MAIN = "PRINCIPAL moitié + mèches<=50%"
+STRICT = "var. mèche haute comprise sous 50%, mèches<=50%"
 
 
 def features(b2, b3, atr: float) -> dict:
@@ -44,7 +45,7 @@ RULES = {
     "écartés par PRINCIPAL": lambda f: not (f["close"] <= .5 and f["wick"] <= .5),
     "moitié seule": lambda f: f["close"] <= .5,
     "mèches<=50% seules": lambda f: f["wick"] <= .5,
-    "var. mèche haute comprise sous 50%, mèches<=50%": lambda f: f["far"] <= .5 and f["wick"] <= .5,
+    STRICT: lambda f: f["far"] <= .5 and f["wick"] <= .5,
     "var. taille B3<=50% de B2, mèches<=50%": lambda f: f["size"] <= .5 and f["wick"] <= .5,
     "var. moitié + mèches<=30%": lambda f: f["close"] <= .5 and f["wick"] <= .3,
     "var. moitié + mèches<=40%": lambda f: f["close"] <= .5 and f["wick"] <= .4,
@@ -60,6 +61,8 @@ def replay(path: str):
     for i in range(99, len(cs) - 1):
         if cs[i].ts - cs[i - 99].ts != 99 * 60:
             continue
+        if "".join(c.color for c in cs[i - 2: i + 1]) not in ("GRG", "RGR"):
+            continue  # couleurs obligatoires de R26 et R25 : évite un calcul inutile, ne change aucun résultat
         w = cs[max(0, i - WINDOW + 1): i + 1]
         ctx = build_context(w, settings)
         if blocked_reason(w, ctx):
@@ -104,7 +107,7 @@ def main(folders) -> None:
                     st[n, "moitie1" if ts < middle else "moitie2"].add(r)
                     if best.get(ts, ("",))[0] == a:
                         st[n, "robot"].add(r)
-                    if name in (MAIN, "sans filtre"):
+                    if name in (MAIN, STRICT, "sans filtre"):
                         st[n, "mois " + loc(ts).strftime("%Y-%m")].add(r)
             print(f"\n## {sid} {name} : {len(kept)} signaux")
             for key in sorted(st):

@@ -1,0 +1,65 @@
+name: Filtre R26 sur l'année d'avant
+
+# Contrôle fixé d'avance : 01/07/2025 -> 30/06/2026, mêmes règles et mêmes seuils que le test du 31/12/2026.
+# Lecture seule, une seule connexion démo à la fois pour ne pas gêner le robot.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/filtre-r26-avant.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  telecharger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {nom: avant-2026-s1, fin: "2026-06-30T20:00", jours: 182}
+          - {nom: avant-2025-s2, fin: "2025-12-30T20:00", jours: 182}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Télécharger (lecture seule, compte démo)
+        env:
+          PO_SSID: ${{ secrets.PO_SSID }}
+          PO_UID: ${{ secrets.PO_UID }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m pobot.historique --jours ${{ matrix.jours }} --fin ${{ matrix.fin }} --out ${{ matrix.nom }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: ${{ matrix.nom }}
+          path: ${{ matrix.nom }}/
+          if-no-files-found: ignore
+          retention-days: 90
+
+  analyser:
+    needs: telecharger
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        dossiers: ["avant-2025-s2 avant-2026-s1", "avant-2026-s1", "avant-2025-s2"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: avant-*
+      - run: wc -l avant-*/*.csv | tail -40
+      - run: python -m pobot.analyse_filtre_r26 ${{ matrix.dossiers }}

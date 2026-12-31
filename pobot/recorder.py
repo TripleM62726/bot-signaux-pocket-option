@@ -134,8 +134,10 @@ class Recorder:
             pass
         return out
 
-    def add_mode(self, mode: str) -> None:
-        """Mode de stratégie choisi (normal, q3, r10, r3...), gardé entre les relances."""
+    def add_mode(self, mode) -> None:
+        """Mode(s) de stratégie choisi(s) (normal, r26, r10, r3... ; 2 au plus, « r26+r10 »), gardés entre les relances."""
+        if not isinstance(mode, str):
+            mode = "+".join(mode)
         path = os.path.join(self.folder, "journal_mode.csv")
         header = not os.path.exists(path)
         with open(path, "a", newline="", encoding="utf-8") as f:
@@ -144,15 +146,15 @@ class Recorder:
                 w.writerow(["date_utc", "mode"])
             w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), mode])
 
-    def last_mode(self) -> str:
+    def last_mode(self) -> list:
         path = os.path.join(self.folder, "journal_mode.csv")
         try:
             with open(path, newline="", encoding="utf-8") as f:
                 rows = [r for r in csv.reader(f) if len(r) == 2 and r[0][:2] == "20" and r[1] != "mode"]
         except OSError:
-            return "normal"
+            return ["normal"]
         last = sorted(rows, key=lambda r: r[0])[-1][1] if rows else "normal"
-        return "normal" if last in ("heures", "") or "+" in last else last
+        return ["normal"] if last in ("heures", "") else last.split("+")
 
     def add_period(self, tf: int) -> None:
         """Durée choisie (bougies et expiration, en secondes), gardée entre les relances."""

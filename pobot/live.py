@@ -23,7 +23,7 @@ from .notify import Notifier
 from .recorder import Recorder
 from .stats import SetupScore, StatsBook
 from . import ui
-from .combos import R3_ASSETS, R3_MIN_PAYOUT, r10_combo, r3_real
+from .combos import MIN_CLARITY, R3_ASSETS, R3_MIN_PAYOUT, clarity, r26_filter, r10_combo, r3_real
 from .ui import hm, timer_line
 
 # Paires OTC uniquement (demande de l'utilisateur, 2026-12-25)
@@ -191,7 +191,7 @@ async def run(args) -> None:
     pause = {"until": 0.0}
     health = {"last_ok": time.time(), "alerted": False}
     payout_missing = {"n": 0, "alerted": False}
-    control = {"on": True, "mode": "normal", "all": False, "tf": args.timeframe, "assets": list(args.send_assets or args.assets)}
+    control = {"on": True, "modes": ["normal"], "all": False, "tf": args.timeframe, "assets": list(args.send_assets or args.assets)}
     tally = ui.new_tally(time.time())  # résultats des signaux envoyés (et eux seuls)
 
     async def commands() -> None:
@@ -222,7 +222,7 @@ async def run(args) -> None:
                     await asyncio.to_thread(notifier.send_inline, text, markup)
                     continue
                 if act == "modes":
-                    text, markup = ui.modes_menu(control["mode"])
+                    text, markup = ui.modes_menu(control["modes"])
                     await asyncio.to_thread(notifier.send_inline, text, markup)
                     continue
                 if act == "paires":
@@ -260,21 +260,32 @@ async def run(args) -> None:
                                               and asset in feed.client.payouts)
 
     async def on_mode_button(cb: dict) -> None:
-        """Choix du mode dans le menu 🎛 Modes (un seul actif ; seulement depuis TA discussion)."""
+        """Menu 🎛 Modes : un appui ajoute ou retire un mode (2 au plus ; un 3e remplace le plus ancien).
+        Seulement depuis TA discussion."""
         msg = cb.get("message") or {}
         name = str(cb.get("data", ""))[5:]
         if str(msg.get("chat", {}).get("id")) != str(notifier.chat_id) or name not in ui.MODE_BUTTONS:
             return
-        control["mode"] = name
+        modes = control["modes"]
+        if name in modes:
+            if len(modes) == 1:
+                await asyncio.to_thread(notifier.answer_button, cb["id"], "Garde au moins un mode.")
+                return
+            modes.remove(name)
+            note, added = f"{ui.MODE_BUTTONS[name]} retiré", False
+        else:
+            modes.append(name)
+            del modes[:-ui.MAX_MODES]
+            note, added = f"{ui.MODE_BUTTONS[name]} activé", True
         try:
-            recorder.add_mode(name)
+            recorder.add_mode(modes)
         except OSError:
             pass
-        print(f"Mode choisi : {name}", flush=True)
-        _, markup = ui.modes_menu(name)
-        await asyncio.to_thread(notifier.answer_button, cb["id"], f"{ui.MODE_BUTTONS[name]} activé",
-                                msg.get("message_id"), markup)
-        await asyncio.to_thread(notifier.send_keyboard, ui.mode_switched(name))
+        print(f"Modes choisis : {'+'.join(modes)}", flush=True)
+        _, markup = ui.modes_menu(modes)
+        await asyncio.to_thread(notifier.answer_button, cb["id"], note, msg.get("message_id"), markup)
+        if added:
+            await asyncio.to_thread(notifier.send_keyboard, ui.mode_switched(name, modes))
 
     async def on_period_button(cb: dict) -> None:
         """Choix de la durée 1, 3 ou 5 min (seulement depuis TA discussion) ; appliquée à la bougie suivante."""
@@ -342,9 +353,9 @@ async def run(args) -> None:
 
 
     def shown_setups() -> List[str]:
-        if control["mode"] != "normal":
-            return [ui.MODE_BUTTONS[control["mode"]]]
-        return setups_now()
+        if control["modes"] == ["normal"]:
+            return setups_now()
+        return [x for m in control["modes"] for x in (setups_now() if m == "normal" else [ui.MODE_BUTTONS[m]])]
 
     def rank(asset: str, sig) -> tuple:
         """Classement des signaux de test : d'abord le meilleur setup (ordre de --send-setups, du meilleur
@@ -358,8 +369,12 @@ async def run(args) -> None:
         """Mode collecte : seuls les signaux des setups ET paires choisis partent sur Telegram."""
         if not args.hourly:
             return True
-        if control["mode"] != "normal":
-            return control["on"] and mode_ok(control["mode"], asset, sig, cs)
+        if not control["on"]:
+            return False
+        return any(normal_ok(asset, sig) if m == "normal" else mode_ok(m, asset, sig, cs) for m in control["modes"])
+
+    def normal_ok(asset: str, sig) -> bool:
+        """Mode Normal : les setups de l'heure, sur les paires choisies, au-dessus du filtre de gain."""
         allowed = setups_now()
         if not (allowed and control["on"] and chosen(asset)
                 and any(sid in allowed for sid in sig.setups)):
@@ -387,7 +402,7 @@ async def run(args) -> None:
         if cs is None:
             return False
         if name == "r26":  # R26 seul (remplace le mode Q3, demande de Mike, 30/12), paires OTC cochées, filtre de gain
-            return chosen(asset) and "R26" in sig.setups \
+            return chosen(asset) and "R26" in sig.setups and r26_filter(cs) \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "r10":  # R10 seul, sans filtre RSI/Momentum/DI (demande de Mike, 30/12), paires OTC cochées, filtre de gain
             return chosen(asset) and "R10" in sig.setups \
@@ -404,12 +419,12 @@ async def run(args) -> None:
 
     def detect(asset: str, cs, ctx) -> Optional[Signal]:
         """Signal de la bougie : celui d'ICT-SMC d'abord quand ce mode est actif, sinon celui des setups."""
-        if control["mode"] in ("ict", "tous") and chosen(asset):
+        if ("ict" in control["modes"] or "tous" in control["modes"]) and chosen(asset):
             sig = ict_signal(cs)
             if sig:
                 return sig
         # R3 sur le forex réel garde les règles du test qui a justifié ce mode (sans le filtre de zone SNR)
-        real = control["mode"] == "r3" and asset in R3_ASSETS and asset not in args.assets
+        real = "r3" in control["modes"] and asset in R3_ASSETS and asset not in args.assets
         return scan(cs, settings, enabled_for(asset), ctx=ctx, market=not real)
 
     def scan_assets() -> List[str]:
@@ -417,13 +432,13 @@ async def run(args) -> None:
         # Une paire réelle n'est lue que si son gain atteint déjà 90 % : sinon aucun signal ne pourrait partir, et
         # une paire fermée (week-end) ferait perdre plusieurs secondes aux paires OTC.
         extra = [a for a in R3_ASSETS if a not in args.assets and (feed.payout(a) or 0) >= R3_MIN_PAYOUT] \
-            if control["mode"] == "r3" else []
+            if "r3" in control["modes"] else []
         return list(args.assets) + extra + [a for a in all_markets() if a not in extra]
 
     def enabled_for(asset: str):
-        if control["mode"] == "r3" and asset in R3_ASSETS and asset not in args.assets:
+        if "r3" in control["modes"] and asset in R3_ASSETS and asset not in args.assets:
             return ["R3"]  # R3 jugé seul, comme dans le test (un setup opposé ne doit pas l'annuler)
-        return None if args.all_setups or control["mode"] == "tous" else book.enabled(asset)
+        return None if args.all_setups or "tous" in control["modes"] else book.enabled(asset)
 
     def setups_now() -> List[str]:
         """Setups envoyés à l'heure actuelle (heure locale du robot = Haïti) : --schedule s'il couvre l'heure,
@@ -450,7 +465,7 @@ async def run(args) -> None:
         recorder.add_prealert = lambda *a, **k: None
         args.no_export = True
     control["on"] = recorder.last_state(default=True)
-    control["mode"] = recorder.last_mode() if recorder.last_mode() in ui.MODE_BUTTONS else "normal"
+    control["modes"] = [m for m in recorder.last_mode() if m in ui.MODE_BUTTONS][-ui.MAX_MODES:] or ["normal"]
     saved_tf = recorder.last_period(args.timeframe)
     control["tf"] = saved_tf if saved_tf in ui.PERIODS or saved_tf == args.timeframe else args.timeframe
     tf = control["tf"]
@@ -458,6 +473,18 @@ async def run(args) -> None:
     saved_pairs = [a for a in (recorder.last_pairs() or []) if a in args.assets]
     if saved_pairs:
         control["assets"] = saved_pairs
+    # Choix imposés au lancement manuel (entrées de bot.yml), puis gardés comme s'ils venaient des boutons
+    forced_mode = os.environ.get("CHOIX_MODE", "").strip().lower()
+    forced_modes = [m for m in forced_mode.split("+") if m in ui.MODE_BUTTONS][-ui.MAX_MODES:]
+    if forced_modes:
+        control["modes"] = forced_modes
+        recorder.add_mode(forced_modes)
+        print(f"Mode imposé au lancement : {forced_mode}", flush=True)
+    forced_all = os.environ.get("CHOIX_TOUS_MARCHES", "").strip().lower()
+    if forced_all in ("oui", "non"):
+        control["all"] = forced_all == "oui"
+        recorder.add_pairs(control["assets"] + (["ALL"] if control["all"] else []))
+        print(f"Tous les marchés imposé au lancement : {forced_all}", flush=True)
     if args.hourly and args.send_setups:
         keep(asyncio.create_task(commands()))
 
@@ -702,7 +729,12 @@ async def run(args) -> None:
                 pending.append(Pending(asset, sig, last.close, last.ts + tf))
                 if args.hourly:
                     # Mode test : on garde le candidat, le meilleur de la minute part après la lecture des paires
-                    candidates.append((rank(asset, sig), asset, sig, make_text, img_job, timing))
+                    q = clarity(closed, sig.setups, tf)
+                    if q < MIN_CLARITY:
+                        print(f"{asset} {sig.direction} écarté : figure pas assez nette ({q:.2f} < {MIN_CLARITY})", flush=True)
+                        continue
+                    # Le marché où la figure est la plus nette passe d'abord, puis le classement habituel
+                    candidates.append(((-q,) + rank(asset, sig), asset, sig, make_text, img_job, timing))
                     continue
                 keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
                                                      f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing, tidy(asset))))

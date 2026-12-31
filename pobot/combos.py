@@ -69,3 +69,54 @@ def market_alive(cs, tf: int = 60) -> bool:
 
 def r3_real(asset: str, setups, direction: str, cs, tf: int = 60) -> bool:
     return asset in R3_ASSETS and "R3" in setups and direction == "CALL" and market_alive(cs, tf)
+
+
+MIN_CLARITY = 0.55  # netteté minimale d'une figure pour qu'un signal parte (demande de Mike, 30/12)
+
+# Setups dont la bougie signal doit être PETITE (doji, toupie, petite bougie de pause) ou à LONGUE MÈCHE :
+# pour eux, une figure nette = peu de corps, et la taille de la bougie ne compte pas.
+SMALL_LAST = {"R5", "R6", "R11", "R12", "Q22", "Q23", "Q26"}
+WICK_LAST = {"UG10", "Q3", "Q9", "Q10H", "Q10B", "SR1", "SR2", "R21", "R22"}
+
+
+def _setup_clarity(sid: str, body: float, size: float) -> float:
+    if sid in SMALL_LAST or sid in WICK_LAST:
+        return 0.8 * (1 - body)  # figure nette = corps petit devant la bougie (doji, toupie ou longue mèche)
+    return 0.5 * body + 0.3 * size  # figure nette = corps franc et bougie au moins aussi grande que la moyenne
+
+
+def clarity(cs, setups, tf: int = 60) -> float:
+    """Netteté de la figure sur la bougie signal (0 à 1), selon ce que CHAQUE setup demande (corps franc pour
+    une cassure ou une englobante, petit corps pour un doji ou une longue mèche), + 0,2 si plusieurs setups sont
+    d'accord ; 0 si le marché est figé. Sert à choisir, parmi les marchés qui montrent un setup à la même bougie,
+    celui qui le représente le mieux."""
+    if len(cs) < 16 or not market_alive(cs, tf):
+        return 0.0
+    last = cs[-1]
+    rng = last.high - last.low
+    if rng <= 0:
+        return 0.0
+    body = abs(last.close - last.open) / rng
+    avg = sum(c.high - c.low for c in cs[-15:-1]) / 14
+    size = min(1.0, rng / avg) if avg > 0 else 0.0
+    agree = min(1.0, len(setups) / 2)
+    best = max((_setup_clarity(sid, body, size) for sid in setups), default=0.0)
+    return round(best + 0.2 * agree, 3)
+
+
+def r26_filter(cs) -> bool:
+    """Filtre de Mike sur R26 (31/12), même règle que pobot/analyse_filtre_r26.py (« PRINCIPAL ») :
+    la bougie qui suit la grande rouge (B2) clôture au plus au milieu du corps de B2, et ses deux mèches
+    réunies font au plus la moitié de la bougie. Testé : ~54 % sur juillet-décembre 2026, mais 49,7 à 50,4 %
+    sur l'année d'avant : NON validé."""
+    if len(cs) < 2:
+        return False
+    b2, b3 = cs[-2], cs[-1]
+    body2 = abs(b2.close - b2.open)
+    rng3 = b3.high - b3.low
+    if body2 <= 0 or rng3 <= 0:
+        return False
+    sign = 1 if b2.close < b2.open else -1
+    back = sign * (b3.close - b2.close) / body2
+    wick = 1 - abs(b3.close - b3.open) / rng3
+    return back <= 0.5 and wick <= 0.5

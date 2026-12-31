@@ -296,9 +296,10 @@ MODE_INFO = {
                "Les 3 meilleurs setups de chaque heure (tableau sur 3 mois OTC), sur tes paires cochées.\n"
                "⚠️ Non validé : 50,1 % sur les semaines de contrôle. Reste sur le démo."),
     "r26": ("🔸 <b>Mode R26</b>",
-            "Seuls les signaux R26 partent, sur tes paires OTC cochées.\n"
-            "📊 52,7 % sur 3 761 trades en 6 mois OTC, à peine au-dessus des 52,1 % qu'il faut avec un gain de 92 % : "
-            "non concluant. Reste sur le démo."),
+            "Seuls les signaux R26 partent, avec ton filtre : la verte après la grande rouge reste sous la moitié "
+            "de son corps et ses mèches font au plus la moitié de la bougie.\n"
+            "📊 Avec le filtre : environ 54 % sur juillet-décembre 2026 (820 trades), mais 49,7 à 50,4 % sur l'année "
+            "d'avant (1 600 trades) : non validé. Reste sur le démo."),
     "r10": ("🧪 <b>Mode R10</b>",
             "Tous les signaux R10, sans filtre RSI, Momentum ni DI, sur tes paires OTC cochées.\n"
             "⚠️ <b>Non validé</b> : 50,0 % sur 7 209 trades en 6 mois OTC. Reste sur le démo."),
@@ -318,17 +319,26 @@ MODE_INFO = {
 }
 
 
-def modes_menu(current: str):
-    """Message + boutons pour choisir le mode (un seul actif)."""
-    rows = [[{"text": ("● " if m == current else "○ ") + label, "callback_data": f"mode:{m}"}]
+MAX_MODES = 2  # modes actifs en même temps (demande de Mike, 31/12)
+
+
+def modes_menu(current):
+    """Message + boutons pour choisir les modes (2 au plus en même temps)."""
+    current = [current] if isinstance(current, str) else list(current)
+    rows = [[{"text": ("✅ " if m in current else "⬜ ") + label, "callback_data": f"mode:{m}"}]
             for m, label in MODE_BUTTONS.items()]
-    return Html(f"🎛 <b>Mode actif : {esc(MODE_BUTTONS[current])}</b>\nAppuie sur un mode pour le choisir."), \
-        {"inline_keyboard": rows}
+    names = " + ".join(esc(MODE_BUTTONS[m]) for m in current)
+    return Html(f"🎛 <b>Mode{'s' if len(current) > 1 else ''} actif{'s' if len(current) > 1 else ''} : {names}</b>\n"
+                f"Appuie sur un mode pour l'ajouter ou le retirer ({MAX_MODES} au plus ; un 3e remplace le plus ancien). "
+                "Un signal part si l'un des modes actifs le retient."), {"inline_keyboard": rows}
 
 
-def mode_switched(name: str) -> str:
+def mode_switched(name: str, active=None) -> str:
     title, info = MODE_INFO[name]
-    return Html(f"{title} activé\n{info}\n<i>Les paires cochées et le filtre de gain restent valables.</i>")
+    text = f"{title} activé\n{info}\n<i>Les paires cochées et le filtre de gain restent valables.</i>"
+    if active and len(active) > 1:
+        text += "\n\n🎛 <b>Modes actifs</b> : " + " + ".join(esc(MODE_BUTTONS[m]) for m in active)
+    return Html(text)
 
 
 def combo_switched(on: bool) -> str:
@@ -353,7 +363,7 @@ def help_text(entry_window: int) -> str:
         "<b>Les boutons</b>",
         f"{START} : recevoir les signaux", f"{STOP} : les couper", f"{REPORT} : tes résultats",
         f"{STATUS} : paires, gains et setups du moment", f"{PAIRS} : choisir les paires des signaux",
-        f"{MODES_BTN} : choisir le mode (un seul à la fois) : Normal (setups de chaque heure), R26, "
+        f"{MODES_BTN} : choisir 1 ou 2 modes : Normal (setups de chaque heure), R26, "
         "R10, R3 sur le forex réel, ou ICT-SMC", "",
         "⚠️ La réussite n'est pas encore validée : reste sur le compte démo."]
     return Html("\n".join(steps))

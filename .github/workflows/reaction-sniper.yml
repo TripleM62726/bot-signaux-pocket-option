@@ -1,0 +1,37 @@
+name: Backtest OTC Reaction Sniper
+
+# Trois derniers mois (demande de Mike, 31/12/2026). Lit l'historique déjà téléchargé. Aucun secret, le robot n'est pas touché.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["pobot/analyse_reaction_sniper.py", ".github/workflows/reaction-sniper.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Récupérer les bougies déjà enregistrées
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for n in ete-historique-otc ancien-historique-otc historique-otc otc-2026-12-27-au-31; do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=$n" \
+              --jq '[.artifacts[] | select(.expired|not)] | sort_by(.created_at) | last | .id')
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+            mkdir -p "h/$n"; unzip -oq a.zip -d "h/$n"; echo "$n : $(find "h/$n" -name '*_60s.csv' | wc -l) fichiers"
+          done
+      - name: Backtest, 3 derniers mois
+        run: python -m pobot.analyse_reaction_sniper --debut 2026-10-01 h/ancien-historique-otc h/historique-otc h/otc-2026-12-27-au-31
+      - name: Contrôle sur l'été (mois d'avant, mêmes règles)
+        run: python -m pobot.analyse_reaction_sniper h/ete-historique-otc

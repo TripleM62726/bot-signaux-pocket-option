@@ -1,0 +1,55 @@
+name: Comptes horaires
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/comptes-horaires.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  anciens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        artefact: [ete-historique-otc, ancien-historique-otc, historique-otc]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Récupérer l'historique
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=${{ matrix.artefact }}" \
+            --jq '[.artifacts[] | select(.expired|not)] | sort_by(.created_at) | last | .id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+          mkdir -p h; unzip -oq a.zip -d h
+      - run: python -m pobot.comptes_horaires h
+  nouveaux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Télécharger les derniers jours (lecture seule)
+        env:
+          PO_SSID: ${{ secrets.PO_SSID }}
+          PO_UID: ${{ secrets.PO_UID }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m pobot.historique --jours 4 --fin 2026-12-31T11:30 --out h
+      - uses: actions/upload-artifact@v4
+        with:
+          name: otc-2026-12-27-au-31
+          path: h/
+          retention-days: 90
+      - run: python -m pobot.comptes_horaires h 2026-12-27T20:55

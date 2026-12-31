@@ -1,0 +1,30 @@
+name: Schémas gagnants, tous les setups
+
+# Lecture d'artefacts seulement, aucun secret.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/schemas-tous.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  analyser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: schemas-*
+          path: lignes
+          run-id: 53052203061
+          github-token: ${{ github.token }}
+      - run: python -m pobot.analyse_schemas_tous lignes 2026-12-31T23:00

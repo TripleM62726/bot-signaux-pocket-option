@@ -18,6 +18,10 @@ from .context import Settings, build_context
 from .engine import Signal, scan
 from .feed import PocketOptionFeed
 from .ict import SETUP_ID as ICT, ict_signal
+from .sniper import SETUP_IDS as SNIPER_IDS, sniper_signal
+
+# Mode 🏦 ICT-SMC : « OTC Reaction Sniper » (pobot/sniper.py) depuis le 31/12 ; False = ancienne stratégie (pobot/ict.py)
+USE_SNIPER = True
 from .image import render_signal
 from .notify import Notifier
 from .recorder import Recorder
@@ -413,14 +417,15 @@ async def run(args) -> None:
             return chosen(asset) \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         if name == "ict":  # ICT-SMC (pobot/ict.py), sur les paires OTC cochées, filtre de gain habituel
-            return chosen(asset) and ICT in sig.setups \
+            ids = SNIPER_IDS if USE_SNIPER else (ICT,)
+            return chosen(asset) and any(s in ids for s in sig.setups) \
                 and (not args.min_payout or payout_ok(asset, args.min_payout, strict=True))
         return False
 
     def detect(asset: str, cs, ctx) -> Optional[Signal]:
         """Signal de la bougie : celui d'ICT-SMC d'abord quand ce mode est actif, sinon celui des setups."""
         if ("ict" in control["modes"] or "tous" in control["modes"]) and chosen(asset):
-            sig = ict_signal(cs)
+            sig = sniper_signal(cs, tf) if USE_SNIPER else ict_signal(cs)
             if sig:
                 return sig
         # R3 sur le forex réel garde les règles du test qui a justifié ce mode (sans le filtre de zone SNR)
@@ -730,6 +735,8 @@ async def run(args) -> None:
                 if args.hourly:
                     # Mode test : on garde le candidat, le meilleur de la minute part après la lecture des paires
                     q = clarity(closed, sig.setups, tf)
+                    if any(s in SNIPER_IDS for s in sig.setups):
+                        q = max(q, MIN_CLARITY)  # Reaction Sniper a ses propres conditions de validation
                     if q < MIN_CLARITY:
                         print(f"{asset} {sig.direction} écarté : figure pas assez nette ({q:.2f} < {MIN_CLARITY})", flush=True)
                         continue

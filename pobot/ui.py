@@ -310,12 +310,12 @@ MODE_INFO = {
            "marge d'environ 1 point, pas une certitude. Reste sur le démo.\n"
            "<i>Le forex réel est fermé le week-end, et les gains y sont souvent sous 90 % : ce mode peut rester "
            "muet longtemps.</i>"),
-    "ict": ("🏦 <b>Mode ICT-SMC</b>",
-            "Un signal part seulement si tout est réuni : balayage de liquidité, forte impulsion, cassure de structure, "
-            "premier retour dans la zone de correction, et au moins 3 signes de faiblesse des bougies sur 4.\n"
-            "⚠️ <b>Non validé</b> : 51,9 % sur 2 585 trades en 6 mois OTC (52,6 % l'été, 51,1 % l'automne). Il faut plus de 52,1 % avec un gain de 92 %. "
-            "Reste sur le démo.\n"
-            "<i>Environ 1 signal par jour et par paire cochée, moins avec le filtre de gain.</i>"),
+    "ict": ("🏦 <b>Mode ICT-SMC (OTC Reaction Sniper)</b>",
+            "Setup A : rejet de liquidité sous un support ou au-dessus d'une résistance, en range, RSI qui reprend. "
+            "Setup B : retest d'un niveau cassé, en tendance (EMA 20/50), RSI du bon côté de 50. "
+            "Toutes les conditions du document sont obligatoires ; l'expiration suit le bouton Durée.\n"
+            "⚠️ <b>Non validé</b> : 49 à 51 % sur environ 4 700 trades en 3 mois OTC. Il faut plus de 52,1 % avec un gain "
+            "de 92 %. Reste sur le démo."),
 }
 
 

@@ -80,4 +80,4 @@ def test_message_image_et_menu(tmp_path):
     assert "Faiblesse des bougies : rejet, reprise, faux passage" in text
     assert render_signal(cs, "CALL", "EURUSD_otc", 60, sig.setups, zone=sig.zone, path=str(tmp_path / "s.png"))
     assert set(ui.MODE_BUTTONS) == set(ui.MODE_INFO) and "ict" in ui.MODE_BUTTONS
-    assert "51,9 %" in ui.mode_switched("ict")
+    assert "Reaction Sniper" in ui.mode_switched("ict") and "51,9 %" not in ui.mode_switched("ict")

@@ -2,9 +2,6 @@ name: Comptes horaires
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/comptes-horaires.yml"]
 
 permissions:
   contents: read

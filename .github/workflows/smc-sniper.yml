@@ -1,0 +1,45 @@
+name: Backtest SMC OTC Sniper
+
+# Trois derniers mois (demande de Mike, 31/12/2026). Lit l'historique déjà téléchargé et les bougies enregistrées par le robot. Aucun secret, le robot n'est pas touché.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["pobot/analyse_smc_sniper.py", ".github/workflows/smc-sniper.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Récupérer les bougies déjà enregistrées
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for n in ancien-historique-otc historique-otc otc-2026-12-27-au-31; do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=$n" \
+              --jq '[.artifacts[] | select(.expired|not)] | sort_by(.created_at) | last | .id')
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+            mkdir -p "h/$n"; unzip -oq a.zip -d "h/$n"; echo "$n : $(find "h/$n" -name '*_60s.csv' | wc -l) fichiers"
+          done
+          # Cumul du robot : les artefacts récents contiennent les précédents.
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.name|startswith("enregistrements-")) | select(.expired|not)] | sort_by(.created_at) | .[].id' > ids
+          k=100
+          while read -r id; do
+            k=$((k+1)); mkdir -p "_prev/$k"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+            unzip -oq a.zip -d "_prev/$k"
+          done < ids
+          python -m pobot.merge_records robot _prev/*/
+      - name: Backtest
+        run: python -m pobot.analyse_smc_sniper --debut 2026-10-01 --robot robot h

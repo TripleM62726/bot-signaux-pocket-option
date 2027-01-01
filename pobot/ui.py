@@ -293,8 +293,9 @@ MODE_INFO = {
              "Le filtre de gain et la règle d'un seul signal par bougie (le mieux classé) restent.\n"
              "⚠️ Non validé : environ 50 % sur 3 mois OTC. Beaucoup plus de signaux. Reste sur le démo."),
     "normal": ("⭐ <b>Mode Normal</b>",
-               "Les 3 meilleurs setups de chaque heure (tableau sur 3 mois OTC), sur tes paires cochées.\n"
-               "⚠️ Non validé : 50,1 % sur les semaines de contrôle. Reste sur le démo."),
+               "Un signal part seulement quand le setup, son sens et les couleurs des 5 dernières bougies "
+               "forment l'un des 103 schémas gagnants (appris en bougies de 1 min), sur tes paires cochées.\n"
+               "⚠️ Non validé : 52,2 % sur la semaine de test, 50,2 % sur les mois anciens. Reste sur le démo."),
     "r26": ("🔸 <b>Mode R26</b>",
             "Seuls les signaux R26 partent, avec ton filtre : la verte après la grande rouge reste sous la moitié "
             "de son corps et ses mèches font au plus la moitié de la bougie.\n"

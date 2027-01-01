@@ -19,9 +19,12 @@ from .engine import Signal, scan
 from .feed import PocketOptionFeed
 from .ict import SETUP_ID as ICT, ict_signal
 from .sniper import SETUP_IDS as SNIPER_IDS, sniper_signal
+from .schemas import SCHEMAS, best_match
 
 # Mode 🏦 ICT-SMC : « OTC Reaction Sniper » (pobot/sniper.py) depuis le 31/12 ; False = ancienne stratégie (pobot/ict.py)
 USE_SNIPER = True
+# Mode Normal = schémas gagnants de tous les setups (demande de Mike, 01/01/2027) ; False = ancien tableau horaire
+NORMAL_SCHEMAS = True
 from .image import render_signal
 from .notify import Notifier
 from .recorder import Recorder
@@ -356,16 +359,23 @@ async def run(args) -> None:
         return ui.help_text(args.entry_window)
 
 
+    def normal_shown() -> List[str]:
+        return [f"Schémas gagnants ({len(SCHEMAS)})"] if NORMAL_SCHEMAS else setups_now()
+
     def shown_setups() -> List[str]:
         if control["modes"] == ["normal"]:
-            return setups_now()
-        return [x for m in control["modes"] for x in (setups_now() if m == "normal" else [ui.MODE_BUTTONS[m]])]
+            return normal_shown()
+        return [x for m in control["modes"] for x in (normal_shown() if m == "normal" else [ui.MODE_BUTTONS[m]])]
 
-    def rank(asset: str, sig) -> tuple:
+    def rank(asset: str, sig, cs=None) -> tuple:
         """Classement des signaux de test : d'abord le meilleur setup (ordre de --send-setups, du meilleur
         au moins bon d'après l'analyse), puis la meilleure paire (ordre de --send-assets), puis le plus de setups."""
         allowed = setups_now()
         setup_rank = min((allowed.index(s) for s in sig.setups if s in allowed), default=99)
+        if NORMAL_SCHEMAS and cs is not None and "normal" in control["modes"]:
+            m = best_match(sig.setups, sig.direction, cs)
+            if m:
+                setup_rank = -m[2]  # le schéma le plus réussi sur le mois passe d'abord
         order = control["assets"]
         return (setup_rank, order.index(asset) if asset in order else 99, -len(sig.setups))
 
@@ -375,14 +385,19 @@ async def run(args) -> None:
             return True
         if not control["on"]:
             return False
-        return any(normal_ok(asset, sig) if m == "normal" else mode_ok(m, asset, sig, cs) for m in control["modes"])
+        return any(normal_ok(asset, sig, cs) if m == "normal" else mode_ok(m, asset, sig, cs) for m in control["modes"])
 
-    def normal_ok(asset: str, sig) -> bool:
-        """Mode Normal : les setups de l'heure, sur les paires choisies, au-dessus du filtre de gain."""
-        allowed = setups_now()
-        if not (allowed and control["on"] and chosen(asset)
-                and any(sid in allowed for sid in sig.setups)):
-            return False
+    def normal_ok(asset: str, sig, cs=None) -> bool:
+        """Mode Normal : un schéma gagnant (setup + sens + couleurs des 5 dernières bougies) sur les paires choisies,
+        au-dessus du filtre de gain. Avec NORMAL_SCHEMAS = False : les setups de l'heure (ancien tableau)."""
+        if NORMAL_SCHEMAS:
+            if not (control["on"] and chosen(asset) and cs is not None and best_match(sig.setups, sig.direction, cs)):
+                return False
+        else:
+            allowed = setups_now()
+            if not (allowed and control["on"] and chosen(asset)
+                    and any(sid in allowed for sid in sig.setups)):
+                return False
         if args.min_payout:
             # Seulement si le payout de la paire est connu et STRICTEMENT au-dessus du minimum (demande de Mike, 28/12)
             p = feed.payout(asset)
@@ -545,9 +560,9 @@ async def run(args) -> None:
             sig = detect(asset, upto, build_context(upto, settings))
             if not sig or not selected(asset, sig, upto) or (args.hourly and close_ts < pause["until"]):
                 continue
-            found.append((asset, sig))
+            found.append((asset, sig, upto))
         # Un seul signal part par bougie : 2 pré-alertes au plus (les mieux classées), pour ne pas inonder Telegram
-        for asset, sig in sorted(found, key=lambda x: rank(*x))[:2 if args.hourly else len(found)]:
+        for asset, sig, _ in sorted(found, key=lambda x: rank(*x))[:2 if args.hourly else len(found)]:
             task = keep(asyncio.create_task(asyncio.to_thread(
                 notifier.send, ui.prealert(asset, sig.direction, close_ts))))
             prealerts[asset] = (sig.direction, sig.ts, task)
@@ -737,11 +752,15 @@ async def run(args) -> None:
                     q = clarity(closed, sig.setups, tf)
                     if any(s in SNIPER_IDS for s in sig.setups):
                         q = max(q, MIN_CLARITY)  # Reaction Sniper a ses propres conditions de validation
+                    match = best_match(sig.setups, sig.direction, closed) if NORMAL_SCHEMAS and "normal" in control["modes"] else None
+                    if match:
+                        q = max(q, MIN_CLARITY)  # le schéma gagnant est la règle du test, sans note de netteté
+                        print(f"{asset} {sig.direction} : schéma gagnant {match[0]} {match[1]} ({match[2]:.0%} sur le mois)", flush=True)
                     if q < MIN_CLARITY:
                         print(f"{asset} {sig.direction} écarté : figure pas assez nette ({q:.2f} < {MIN_CLARITY})", flush=True)
                         continue
                     # Le marché où la figure est la plus nette passe d'abord, puis le classement habituel
-                    candidates.append(((-q,) + rank(asset, sig), asset, sig, make_text, img_job, timing))
+                    candidates.append(((-q,) + rank(asset, sig, closed), asset, sig, make_text, img_job, timing))
                     continue
                 keep(asyncio.create_task(send_signal(notifier, make_text, img_job,
                                                      f"{asset.replace('_otc', ' OTC')} {sig.direction}", timing, tidy(asset))))
